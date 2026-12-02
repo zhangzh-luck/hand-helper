@@ -302,14 +302,6 @@ struct TodayView: View {
                                                   preferences: state.lifeHomePreferences)
                                     .padding(.top, 12)
                             }
-                            if state.lifeHomePreferences.needsLedgerFallback {
-                                HStack(spacing: 20) {
-                                    Button("记一笔") { quickEntryOpen = true }
-                                    Button("账本") { ledgerOpen = true }
-                                }
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
                         }
                     }
                     // Reserve the measured hero height inside the scrollable content.

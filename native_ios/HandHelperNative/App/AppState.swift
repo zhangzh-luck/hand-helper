@@ -62,7 +62,6 @@ struct LifeHomePreferences: Equatable {
     var hideFinancialAmounts = false
 
     var hasVisibleModules: Bool { showFinance || showShortcuts || showSubscriptions }
-    var needsLedgerFallback: Bool { !showShortcuts }
 
     static let key = "life.home.preferences.v1"
     init(defaults: UserDefaults) {

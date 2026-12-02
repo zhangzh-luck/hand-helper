@@ -19,7 +19,7 @@ final class LifeHomePreferencesTests: XCTestCase {
         XCTAssertEqual(LifeHomePreferences(defaults: defaults), prefs)
     }
 
-    func testAllModuleCombinationsKeepLedgerReachable() {
+    func testAllModuleCombinationsPersistIndependently() {
         let name = UUID().uuidString
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
@@ -29,8 +29,12 @@ final class LifeHomePreferencesTests: XCTestCase {
             prefs.showShortcuts = mask & 2 != 0
             prefs.showSubscriptions = mask & 4 != 0
             XCTAssertEqual(prefs.hasVisibleModules, mask != 0)
-            XCTAssertEqual(prefs.needsLedgerFallback, !prefs.showShortcuts)
-            XCTAssertTrue(prefs.showShortcuts || prefs.needsLedgerFallback)
+            prefs.save(to: defaults)
+            let restored = LifeHomePreferences(defaults: defaults)
+            XCTAssertEqual(restored.showFinance, mask & 1 != 0)
+            XCTAssertEqual(restored.showShortcuts, mask & 2 != 0)
+            XCTAssertEqual(restored.showSubscriptions, mask & 4 != 0)
+            XCTAssertEqual(restored.hasVisibleModules, mask != 0)
         }
     }
 
