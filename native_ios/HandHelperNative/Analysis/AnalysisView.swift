@@ -82,6 +82,9 @@ struct AnalysisView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
+                    #if GRADE_ZOOM_PROTOTYPE
+                    GradeZoomPrototypeView()
+                    #endif
                     termPicker
                     if model.offline, model.snapshot != nil {
                         Label("当前离线，显示本机缓存的成绩", systemImage: "wifi.slash")
