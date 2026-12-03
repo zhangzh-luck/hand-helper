@@ -41,10 +41,10 @@ struct RootView: View {
                                    manualCourseEditor: manualCourseEditor)
                     .ignoresSafeArea()
                     .allowsHitTesting(avatarPreview == nil && !timetableDetail.isPresenting &&
-                                      !gradeDetail.isPresenting && !deleteConfirmation.isPresenting &&
+                                      !deleteConfirmation.isPresenting &&
                                       !scheduleEditor.isPresenting && !manualCourseEditor.isPresenting)
                     .accessibilityHidden(avatarPreview != nil || timetableDetail.isPresenting ||
-                                         gradeDetail.isPresenting || deleteConfirmation.isPresenting ||
+                                         deleteConfirmation.isPresenting ||
                                          scheduleEditor.isPresenting || manualCourseEditor.isPresenting)
             }
             if let avatarPreview,
@@ -70,10 +70,6 @@ struct RootView: View {
                                              confirmation: deleteConfirmation,
                                              reduceMotion: reduceMotion)
                     .zIndex(2)
-                    .allowsHitTesting(!deleteConfirmation.isPresenting)
-                    .accessibilityHidden(deleteConfirmation.isPresenting)
-                GradeDetailOverlay(detail: gradeDetail, reduceMotion: reduceMotion)
-                    .zIndex(3)
                     .allowsHitTesting(!deleteConfirmation.isPresenting)
                     .accessibilityHidden(deleteConfirmation.isPresenting)
                 ScheduleEditorOverlay(coordinator: scheduleEditor, reduceMotion: reduceMotion)

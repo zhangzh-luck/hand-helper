@@ -6,6 +6,7 @@ struct GradeDetailView: View {
     let focusTitle: Bool
     let onClose: () -> Void
     var glassHeader = false
+    var showsCloseButton = true
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AccessibilityFocusState private var titleFocused: Bool
@@ -22,8 +23,10 @@ struct GradeDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityFocused($titleFocused)
                 Spacer(minLength: 0)
-                GlassCloseButton(accessibilityLabel: "关闭成绩详情", diameter: 44,
-                                 onDarkBackground: false, action: onClose)
+                if showsCloseButton {
+                    GlassCloseButton(accessibilityLabel: "关闭成绩详情", diameter: 44,
+                                     onDarkBackground: false, action: onClose)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)

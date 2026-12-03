@@ -38,11 +38,15 @@ struct AnalysisView: View {
     @State private var deleteTermID: Int?
     @State private var wallpaperImage: UIImage?
     @State private var viewportSize: CGSize = .zero
+    @Namespace private var gradeZoomNamespace
+    @State private var presentedGrade: GradeDetailRoute?
+    @State private var gradeCoverRouteID: UUID?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var gradeTitleMinimumHeight: CGFloat = 42
     @ScaledMetric(relativeTo: .body) private var gradeRowMinimumHeight: CGFloat = 90
     @ScaledMetric(relativeTo: .title2) private var gradeScoreColumnWidth: CGFloat = 82
@@ -157,6 +161,18 @@ struct AnalysisView: View {
                     if deleteConfirmation.request?.kind == .grades { deleteConfirmation.clear() }
                 }
             }
+            .onChange(of: gradeDetail.route?.id) { _, id in
+                if id == nil { presentedGrade = nil }
+            }
+            .fullScreenCover(item: $presentedGrade, onDismiss: finishGradePresentation) { route in
+                if #available(iOS 18.0, *), !reduceMotion {
+                    gradeFullScreen(route)
+                        .navigationTransition(.zoom(sourceID: GradeZoomSourceID(grade: route.grade),
+                                                    in: gradeZoomNamespace))
+                } else {
+                    gradeFullScreen(route)
+                }
+            }
             .sheet(item: $reportRoute) { route in
                 GradeAIReportView(analysis: route.analysis, origin: route.origin) {
                     reportRoute = nil
@@ -175,6 +191,7 @@ struct AnalysisView: View {
 
     private func openGradeDetail(_ grade: GradeRecord) {
         guard state.selectedTab == .analysis, state.canAccessPrivateData,
+              gradeCoverRouteID == nil,
               reportRoute == nil, deleteTermID == nil,
               !timetableDetail.isPresenting,
               let termID = model.selectedTermID, grade.termID == termID,
@@ -185,8 +202,43 @@ struct AnalysisView: View {
             authenticationRevision: state.authenticationRevision,
             termID: termID, gradeID: grade.id)
         if gradeDetail.open(grade: grade, context: context) {
+            guard let route = gradeDetail.route else { return }
+            gradeCoverRouteID = route.id
+            presentedGrade = route
             AppHaptics.trigger(.detailOpened)
         }
+    }
+
+    private func finishGradePresentation() {
+        if let id = gradeCoverRouteID, gradeDetail.route?.id == id {
+            gradeDetail.clear()
+        }
+        gradeCoverRouteID = nil
+    }
+
+    private func gradeFullScreen(_ route: GradeDetailRoute) -> some View {
+        NavigationStack {
+            ScrollView {
+                GradeDetailView(grade: route.grade, focusTitle: false, onClose: {},
+                                showsCloseButton: false)
+                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .infinity)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("成绩详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") {
+                        guard gradeDetail.route?.id == route.id else { return }
+                        AppHaptics.trigger(.detailClosed)
+                        presentedGrade = nil
+                    }
+                    .accessibilityLabel("关闭成绩详情")
+                }
+            }
+        }
+        .onAppear { gradeDetail.markOpen(id: route.id) }
     }
 
     private func validateGradeDetail() {
@@ -423,6 +475,7 @@ struct AnalysisView: View {
                     ForEach(grades) { grade in
                         Button { openGradeDetail(grade) } label: { GradeCardContent(grade: grade) }
                             .buttonStyle(.plain)
+                            .modifier(GradeZoomSource(grade: grade, namespace: gradeZoomNamespace))
                     }
                 }
             } else {
@@ -433,6 +486,7 @@ struct AnalysisView: View {
                                             scoreColumnWidth: gradeScoreColumnWidth, minimumHeight: gradeRowMinimumHeight)
                         }
                             .buttonStyle(.plain)
+                            .modifier(GradeZoomSource(grade: grade, namespace: gradeZoomNamespace))
                         if grade.id != grades.last?.id { Divider().padding(.leading, 14) }
                     }
                 }
@@ -443,6 +497,29 @@ struct AnalysisView: View {
         }
     }
 
+}
+
+struct GradeZoomSourceID: Hashable {
+    let termID: Int
+    let gradeID: Int
+
+    init(grade: GradeRecord) {
+        termID = grade.termID
+        gradeID = grade.id
+    }
+}
+
+private struct GradeZoomSource: ViewModifier {
+    let grade: GradeRecord
+    let namespace: Namespace.ID
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.matchedTransitionSource(id: GradeZoomSourceID(grade: grade), in: namespace)
+        } else {
+            content
+        }
+    }
 }
 
 struct GradeCardContent: View {

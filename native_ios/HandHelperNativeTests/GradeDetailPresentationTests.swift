@@ -17,6 +17,14 @@ final class GradeDetailPresentationTests: XCTestCase {
                            termID: termID, gradeID: gradeID)
     }
 
+    func testZoomSourceIdentityUsesTermAndGradeRatherThanDisplayContent() {
+        let source = GradeZoomSourceID(grade: grade())
+        XCTAssertEqual(source, GradeZoomSourceID(grade: grade(score: "优秀")))
+        XCTAssertNotEqual(source, GradeZoomSourceID(grade: grade(id: 5)))
+        XCTAssertNotEqual(source, GradeZoomSourceID(grade: grade(termID: 9)))
+        XCTAssertEqual(Set([source, GradeZoomSourceID(grade: grade())]).count, 1)
+    }
+
     @MainActor
     func testOpenCloseAndRepeatedTap() throws {
         let detail = GradeDetailCoordinator()
