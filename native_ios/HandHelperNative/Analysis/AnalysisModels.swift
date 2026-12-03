@@ -16,6 +16,17 @@ struct GradeRecord: Codable, Identifiable, Equatable {
     let examType: String?
     let makeupFlag: Bool
     let retakeFlag: Bool
+    var originalTerm: String? = nil
+    var retakeTerm: String? = nil
+    var courseAttribute: String? = nil
+    var electiveCategory: String? = nil
+    var plannedCourse: String? = nil
+    var skillScore: String? = nil
+    var midtermScore: String? = nil
+    var validity: String? = nil
+    var gradeLabel: String? = nil
+    var cj0708id: String? = nil
+    var jx0404id: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, credits, score
@@ -24,6 +35,10 @@ struct GradeRecord: Codable, Identifiable, Equatable {
         case usualScore = "usual_score", gradePoint = "grade_point"
         case weightedGradePoint = "weighted_grade_point", examType = "exam_type"
         case makeupFlag = "makeup_flag", retakeFlag = "retake_flag"
+        case originalTerm = "original_term", retakeTerm = "retake_term"
+        case courseAttribute = "course_attribute", electiveCategory = "elective_category"
+        case plannedCourse = "planned_course", skillScore = "skill_score", midtermScore = "midterm_score"
+        case validity, gradeLabel = "grade_label", cj0708id, jx0404id
     }
 }
 

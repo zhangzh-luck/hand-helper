@@ -25,6 +25,21 @@ final class GradeDetailPresentationTests: XCTestCase {
         XCTAssertEqual(Set([source, GradeZoomSourceID(grade: grade())]).count, 1)
     }
 
+    func testGradeSourceFieldsDecodeAndOlderPayloadStillDecodes() throws {
+        let old = try JSONEncoder().encode(grade())
+        let decoder = JSONDecoder()
+        XCTAssertNil(try decoder.decode(GradeRecord.self, from: old).cj0708id)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: old) as? [String: Any])
+        object["cj0708id"] = "synthetic-record"
+        object["retake_term"] = "2025-2026-1"
+        object["skill_score"] = "91.68"
+        let data = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try decoder.decode(GradeRecord.self, from: data)
+        XCTAssertEqual(decoded.cj0708id, "synthetic-record")
+        XCTAssertEqual(decoded.retakeTerm, "2025-2026-1")
+        XCTAssertEqual(decoded.skillScore, "91.68")
+    }
+
     @MainActor
     func testOpenCloseAndRepeatedTap() throws {
         let detail = GradeDetailCoordinator()

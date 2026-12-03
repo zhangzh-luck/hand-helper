@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import html as html_module
 import re
+from urllib.parse import unquote
 from dataclasses import dataclass
 
 from bs4 import BeautifulSoup
@@ -45,6 +47,18 @@ class RawGrade:
     makeup_flag: bool = False
     retake_flag: bool = False
     raw_text: str = ""
+    original_term: str | None = None
+    retake_term: str | None = None
+    course_attribute: str | None = None
+    elective_category: str | None = None
+    planned_course: str | None = None
+    skill_score: str | None = None
+    midterm_score: str | None = None
+    validity: str | None = None
+    grade_label: str | None = None
+    cj0708id: str | None = None
+    jx0404id: str | None = None
+    legacy_source_id: str | None = None
 
 
 _TERM_PATTERN = re.compile(r"(20\d{2})\s*[-—–－]\s*(20\d{2})\s*[-—–－]?\s*([12])")
@@ -160,6 +174,15 @@ def _normalise_header(value: str) -> str:
 
 
 _COLUMN_ALIASES = {
+    "original_term": {"开课学期"},
+    "retake_term": {"补重学期"},
+    "course_attribute": {"课程属性"},
+    "elective_category": {"通选课成类别", "通选课类别", "通选课程类别"},
+    "planned_course": {"是否计划内课程"},
+    "skill_score": {"技能成绩"},
+    "midterm_score": {"期中成绩"},
+    "validity": {"是否有效"},
+    "grade_label": {"成绩标识"},
     "course_code": {"课程编号", "课程代码", "课程号"},
     "course_name": {"课程名称", "课程名"},
     "course_type": {"课程性质", "课程类别", "课程类型"},
@@ -207,16 +230,23 @@ def _grades_from_rows(rows: list[list[str]], term_id: str) -> list[RawGrade]:
             continue
         course_code = _field(row, "course_code")
         score = _field(row, "score") or None
-        makeup_or_retake = _field(row, "makeup_retake")
-        source_id = hashlib.sha256(f"imported-grade|{term_id}|{course_code}|{course_name}|{score or ''}|{index}".encode()).hexdigest()
+        cj_id = row.get("__cj0708id", "").strip() or None
+        task_id = row.get("__jx0404id", "").strip() or None
+        # Without a verified source ID, retain changed records rather than guessing an update.
+        identity = f"cj0708id|{term_id}|{cj_id}" if cj_id else "fallback|" + term_id + "|" + "|".join(values)
+        source_id = hashlib.sha256(identity.encode()).hexdigest()
+        exam_type = _field(row, "exam_type") or None
         grades.append(RawGrade(
             source_grade_id=source_id, course_code=course_code, course_name=course_name,
             course_type=_field(row, "course_type") or None, credits=_number(_field(row, "credits")),
             score=score, final_exam_score=_field(row, "final_exam_score") or None,
             usual_score=_field(row, "usual_score") or None, grade_point=_number(_field(row, "grade_point")),
-            weighted_grade_point=_number(_field(row, "weighted_grade_point")), exam_type=_field(row, "exam_type") or None,
-            makeup_flag="补" in makeup_or_retake, retake_flag="重" in makeup_or_retake,
+            weighted_grade_point=_number(_field(row, "weighted_grade_point")), exam_type=exam_type,
+            makeup_flag=bool(exam_type and "补考" in exam_type), retake_flag=bool(exam_type and "重修" in exam_type),
             raw_text=" | ".join(f"{key}={value}" for key, value in row.items()),
+            **{key: _field(row, key) or None for key in ("original_term", "retake_term", "course_attribute", "elective_category", "planned_course", "skill_score", "midterm_score", "validity", "grade_label")},
+            cj0708id=cj_id, jx0404id=task_id,
+            legacy_source_id=hashlib.sha256(f"imported-grade|{term_id}|{course_code}|{course_name}|{score or ''}|{index}".encode()).hexdigest(),
         ))
     if not grades:
         raise ImportParseError("成绩文件中没有可导入的课程成绩")
@@ -226,7 +256,21 @@ def _grades_from_rows(rows: list[list[str]], term_id: str) -> list[RawGrade]:
 def parse_grades_html(html: str, term_id: str) -> list[RawGrade]:
     soup = BeautifulSoup(html, "lxml")
     for table in soup.find_all("table"):
-        rows = [[cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"], recursive=False)] for row in table.find_all("tr")]
+        rows = []
+        for row in table.find_all("tr"):
+            cells = row.find_all(["th", "td"], recursive=False)
+            values = [cell.get_text(" ", strip=True) for cell in cells]
+            if any("课程名称" in value for value in values) and any("成绩" in value for value in values):
+                values += ["__cj0708id", "__jx0404id"]
+            else:
+                markup = html_module.unescape(str(row))
+                def source_id(name: str) -> str:
+                    matches = set(re.findall(r"[?&]" + name + r"=([^&\"'\s;)]+)", markup))
+                    if len(matches) > 1:
+                        raise ImportParseError(f"成绩记录包含冲突的 {name}")
+                    return unquote(next(iter(matches))) if matches else ""
+                values += [source_id("cj0708id"), source_id("jx0404id")]
+            rows.append(values)
         try:
             return _grades_from_rows(rows, term_id)
         except ImportParseError:

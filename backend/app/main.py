@@ -26,7 +26,7 @@ from app.ai_jobs import AiJobConflictError, AiJobError, cancel_job, create_or_re
 from app.security import client_ip, create_session, csrf_request_is_allowed, destroy_session, find_valid_session, login_rate_limiter, verify_admin_password
 from app.passkeys import PasskeyError, authentication_options, consume_challenge, issue_challenge, owner_for, registration_options, verify_authentication, verify_registration
 from app.life import router as life_router
-from app.services import import_grades, import_printed_timetable, period_times, rebuild_sessions, set_period_time, set_term_start_date
+from app.services import import_grades, import_printed_timetable, period_times, plan_grade_import, rebuild_sessions, set_period_time, set_term_start_date
 from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls, parse_week_expression
 
 def response(data=None, error: ApiError | None = None, request_id: str | None = None):
@@ -738,7 +738,7 @@ async def grade_ai_analysis_history(term_id: int | None = None, db: AsyncSession
 async def clear_grade_ai_analysis_history(term_id: int | None = None, db: AsyncSession = Depends(get_db)):
     return response({"deleted": await clear_grade_ai_analyses(db, term_id)})
 @app.post("/api/v1/grades/import-file")
-async def grades_import_preview(file: UploadFile, term_id: str | None = None):
+async def grades_import_preview(file: UploadFile, term_id: str | None = None, db: AsyncSession = Depends(get_db)):
     filename = file.filename or ""
     if not filename.lower().endswith((".xls", ".html", ".htm")):
         raise HTTPException(422, "请选择教务系统导出的 .xls 成绩文件或保存的 .html 成绩表")
@@ -750,15 +750,42 @@ async def grades_import_preview(file: UploadFile, term_id: str | None = None):
     except ImportParseError as exc:
         raise HTTPException(422, str(exc))
     items = [GradeImportItem(**raw.__dict__) for raw in raw_grades]
-    return response(GradeImportPreviewOut(source_term_id=source_term_id, grades=items))
+    try:
+        counts, token, _ = await plan_grade_import(db, source_term_id, raw_grades)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return response(GradeImportPreviewOut(source_term_id=source_term_id, grades=items,
+                                         reconciliation=counts, snapshot_token=token))
 
 @app.post("/api/v1/grades/import-confirm")
 async def grades_import_confirm(body: GradeImportConfirmInput, db: AsyncSession = Depends(get_db)):
     raw_grades = [RawGrade(**item.model_dump()) for item in body.grades]
-    term, count = await import_grades(db, body.source_term_id, raw_grades)
+    try:
+        term, count = await import_grades(db, body.source_term_id, raw_grades, body.snapshot_token)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return response({"term_id": term.id, "source_term_id": term.source_term_id, "grades_imported": count})
 @app.get("/api/v1/grades/summary")
 async def grade_summary(term_id:int|None=None, db:AsyncSession=Depends(get_db)):
     query=select(Grade)
     if term_id: query=query.where(Grade.term_id==term_id)
-    rows=(await db.scalars(query)).all(); numeric=[float(x.score) for x in rows if x.score and x.score.replace(".", "", 1).isdigit()]; gpa_rows=[x for x in rows if x.grade_point is not None and x.credits is not None]; credits=sum(x.credits or 0 for x in rows); earned=sum(x.credits or 0 for x in rows if x.score not in {"不及格","缺考","不通过"} and (not x.score or not x.score.isdigit() or float(x.score)>=60)); return response({"total_courses":len(rows),"total_credits":credits,"earned_credits":earned,"failed_courses":sum(1 for x in rows if x.score in {"不及格","缺考","不通过"} or (x.score and x.score.isdigit() and float(x.score)<60)),"average_score":sum(numeric)/len(numeric) if numeric else None,"gpa":sum((x.grade_point or 0)*(x.credits or 0) for x in gpa_rows)/sum(x.credits or 0 for x in gpa_rows) if gpa_rows else None,"gpa_note":"基于已获取课程数据的估算值" if gpa_rows else None})
+    import math
+    rows = (await db.scalars(query)).all()
+    def number(value):
+        try:
+            result = float(value)
+            return result if math.isfinite(result) else None
+        except (ValueError, TypeError):
+            return None
+    def failed(value):
+        numeric = number(value)
+        return value in {"不及格", "缺考", "不通过"} or (numeric is not None and numeric < 60)
+    numeric = [value for row in rows if (value := number(row.score)) is not None]
+    gpa_rows = [row for row in rows if row.grade_point is not None and row.credits is not None]
+    denominator = sum(row.credits for row in gpa_rows)
+    gpa = sum(row.grade_point * row.credits for row in gpa_rows) / denominator if denominator else None
+    return response({"total_courses": len(rows), "total_credits": sum(row.credits or 0 for row in rows),
+        "earned_credits": sum(row.credits or 0 for row in rows if row.score and not failed(row.score)),
+        "failed_courses": sum(1 for row in rows if failed(row.score)),
+        "average_score": sum(numeric) / len(numeric) if numeric else None,
+        "gpa": gpa, "gpa_note": "基于已获取课程数据的估算值" if gpa is not None else None})

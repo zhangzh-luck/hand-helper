@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import hashlib
 import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -131,6 +132,7 @@ def test_delete_grades_is_scoped_to_one_term():
         other_preview = {
             **preview,
             "source_term_id": "2025-2026-2",
+            "snapshot_token": None,
             "grades": [{**preview["grades"][0], "source_grade_id": "other-term-grade"}],
         }
         other_import = client.post("/api/v1/grades/import-confirm", headers=headers, json=other_preview)
@@ -143,6 +145,66 @@ def test_delete_grades_is_scoped_to_one_term():
         assert client.get(f"/api/v1/grades?term_id={first_term_id}", headers=headers).json()["data"] == []
         assert len(client.get(f"/api/v1/grades?term_id={other_term_id}", headers=headers).json()["data"]) == 1
         assert client.delete("/api/v1/grades", headers=headers).status_code == 422
+
+
+def test_grade_source_upsert_and_conflict_are_atomic():
+    with TestClient(app) as client:
+        headers = login_headers(client)
+        item = {"source_grade_id": "preview-id", "course_code": "C1", "course_name": "脱敏课程",
+                "score": "59.5", "credits": 0, "grade_point": 0,
+                "cj0708id": "synthetic-record", "jx0404id": "synthetic-task",
+                "original_term": "2024-2025-1", "retake_term": "2025-2026-1", "exam_type": "重修一"}
+        payload = {"source_term_id": "2024-2025-1", "grades": [item]}
+        result = client.post("/api/v1/grades/import-confirm", headers=headers, json=payload)
+        assert result.status_code == 200
+        term_id = result.json()["data"]["term_id"]
+        before = client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"]
+        item["score"] = "0"
+        denied = client.post("/api/v1/grades/import-confirm", headers=headers, json=payload)
+        assert denied.status_code == 422 and "升级客户端" in denied.text
+        mixed = {**payload, "grades": [item, {**item, "source_grade_id": "new", "cj0708id": "new", "course_code": "C2", "course_name": "另一课程"}]}
+        assert client.post("/api/v1/grades/import-confirm", headers=headers, json=mixed).status_code == 422
+        from app.importers.academic_files import RawGrade
+        from app.schemas import GradeImportItem
+        from app.services import plan_grade_import
+        async def issue_token():
+            async with SessionLocal() as db:
+                raw = RawGrade(**GradeImportItem(**item).model_dump())
+                return (await plan_grade_import(db, payload["source_term_id"], [raw]))[1]
+        token = asyncio.run(issue_token())
+        altered = {**payload, "grades": [{**item, "score": "1"}], "snapshot_token": token}
+        assert client.post("/api/v1/grades/import-confirm", headers=headers, json=altered).status_code == 422
+        async def modify_existing():
+            from sqlalchemy import select
+            async with SessionLocal() as db:
+                row = await db.scalar(select(Grade).where(Grade.id == before[0]["id"]))
+                row.source_hash = "synthetic-changed-state"
+                await db.commit()
+        asyncio.run(modify_existing())
+        assert client.post("/api/v1/grades/import-confirm", headers=headers,
+                           json={**payload, "snapshot_token": token}).status_code == 422
+        token = asyncio.run(issue_token())
+        assert client.post("/api/v1/grades/import-confirm", headers=headers,
+                           json={**payload, "snapshot_token": token}).status_code == 200
+        after = client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"]
+        assert len(after) == len(before) and after[0]["id"] == before[0]["id"]
+        assert after[0]["score"] == "0" and after[0]["retake_term"] == "2025-2026-1"
+        summary = client.get(f"/api/v1/grades/summary?term_id={term_id}", headers=headers).json()["data"]
+        assert summary["failed_courses"] == 1 and summary["gpa"] is None
+        old_item = {key: value for key, value in item.items() if key not in {
+            "cj0708id", "jx0404id", "original_term", "retake_term"}}
+        old_item["source_grade_id"] = hashlib.sha256(
+            b"cj0708id|2024-2025-1|synthetic-record").hexdigest()
+        assert client.post("/api/v1/grades/import-confirm", headers=headers,
+                           json={**payload, "grades": [old_item]}).status_code == 200
+        preserved = client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"]
+        assert preserved[0]["cj0708id"] == "synthetic-record" and preserved[0]["retake_term"] == "2025-2026-1"
+        conflict = {**payload, "grades": [item, {**item, "source_grade_id": "different"}]}
+        assert client.post("/api/v1/grades/import-confirm", headers=headers, json=conflict).status_code == 422
+        possible_duplicate = {**item, "cj0708id": "different-source", "score": "77"}
+        assert client.post("/api/v1/grades/import-confirm", headers=headers,
+                           json={**payload, "grades": [possible_duplicate]}).status_code == 422
+        assert client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"] == preserved
 
 
 def test_custom_schedule_crud():

@@ -134,7 +134,20 @@ class ManualCourseOut(ManualCourseInput):
     created_at: datetime
     updated_at: datetime
 
-class GradeOut(BaseModel):
+class GradeExtraFields(BaseModel):
+    original_term: str | None = None
+    retake_term: str | None = None
+    course_attribute: str | None = None
+    elective_category: str | None = None
+    planned_course: str | None = None
+    skill_score: str | None = None
+    midterm_score: str | None = None
+    validity: str | None = None
+    grade_label: str | None = None
+    cj0708id: str | None = None
+    jx0404id: str | None = None
+
+class GradeOut(GradeExtraFields):
     id: int
     term_id: int
     course_code: str
@@ -150,7 +163,8 @@ class GradeOut(BaseModel):
     makeup_flag: bool
     retake_flag: bool
 
-class GradeImportItem(BaseModel):
+class GradeImportItem(GradeExtraFields):
+    legacy_source_id: str | None = None
     course_code: str = Field(default="", max_length=64)
     course_name: str = Field(min_length=1, max_length=255)
     course_type: str | None = Field(default=None, max_length=128)
@@ -168,10 +182,13 @@ class GradeImportItem(BaseModel):
 class GradeImportPreviewOut(BaseModel):
     source_term_id: str
     grades: list[GradeImportItem]
+    reconciliation: dict[str, int] | None = None
+    snapshot_token: str | None = None
 
 class GradeImportConfirmInput(BaseModel):
     source_term_id: str = Field(pattern=r"^20\d{2}-20\d{2}-[12]$")
     grades: list[GradeImportItem] = Field(min_length=1, max_length=500)
+    snapshot_token: str | None = None
 
 
 class AiProviderSettingInput(BaseModel):

@@ -100,6 +100,15 @@ struct GradeImportView: View {
         Section("预览结果") {
             LabeledContent("所属学期", value: preview.sourceTermID)
             LabeledContent("识别课程", value: "\(preview.grades.count) 门")
+            if let result = preview.reconciliation {
+                LabeledContent("新增 / 更新 / 补全", value: "\(result.added) / \(result.updated) / \(result.backfilled)")
+                LabeledContent("无变化 / 不受影响", value: "\(result.unchanged) / \(result.unaffected)")
+                LabeledContent("歧义 / 疑似重复", value: "\(result.ambiguous) / \(result.possibleDuplicates)")
+                if result.ambiguous > 0 || result.possibleDuplicates > 0 {
+                    Text("存在身份歧义或疑似重复，需要先核对；当前不能安全导入。")
+                        .foregroundStyle(.red)
+                }
+            }
             Text("以下内容仅供核对，尚未导入成绩数据库。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
