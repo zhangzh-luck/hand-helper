@@ -2,6 +2,11 @@ name: Grade Zoom Prototype (unsigned)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/life-c1-verification
+    paths:
+      - '.github/workflows/grade-zoom-prototype.yml'
 
 permissions:
   contents: read
