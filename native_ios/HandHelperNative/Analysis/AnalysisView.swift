@@ -30,6 +30,7 @@ enum GradeCardLayout {
 struct AnalysisView: View {
     @ObservedObject private var state: AppState
     @StateObject private var model: AnalysisViewModel
+    @StateObject private var associations: GradeAssociationStore
     @ObservedObject private var gradeDetail: GradeDetailCoordinator
     private let timetableDetail: TimetableCourseDetailCoordinator
     private let deleteConfirmation: DestructiveConfirmationCoordinator
@@ -65,6 +66,7 @@ struct AnalysisView: View {
         self.timetableDetail = timetableDetail
         self.deleteConfirmation = deleteConfirmation
         _model = StateObject(wrappedValue: AnalysisViewModel(state: state))
+        _associations = StateObject(wrappedValue: GradeAssociationStore(state: state))
     }
 
     var body: some View {
@@ -137,11 +139,15 @@ struct AnalysisView: View {
                 }
             }
             .onChange(of: state.authenticationRevision) { _, _ in
+                associations.invalidate()
                 gradeDetail.clear()
                 deleteTermID = nil
                 wallpaperImage = nil
                 model.authenticationDidChange()
                 if state.selectedTab == .analysis { loadWallpaper() }
+            }
+            .onChange(of: state.canAccessPrivateData) { _, allowed in
+                if !allowed { associations.invalidate() }
             }
             .onChange(of: state.analysisWallpaperVersion) { _, _ in loadWallpaper() }
             .onChange(of: scenePhase) { _, phase in
@@ -155,11 +161,17 @@ struct AnalysisView: View {
                 if deleteConfirmation.request?.kind == .grades { deleteConfirmation.clear() }
             }
             .onChange(of: model.snapshot) { _, _ in
+                associations.invalidate()
+                if let route = gradeDetail.route { associations.load(termID: route.context.termID) }
                 validateGradeDetail()
                 if deleteTermID != nil, model.selectedData?.grades.isEmpty != false {
                     self.deleteTermID = nil
                     if deleteConfirmation.request?.kind == .grades { deleteConfirmation.clear() }
                 }
+            }
+            .onChange(of: state.courseSnapshotVersion) { _, _ in
+                associations.invalidate()
+                if let route = gradeDetail.route { associations.load(termID: route.context.termID) }
             }
             .onChange(of: gradeDetail.route?.id) { _, id in
                 if id == nil { presentedGrade = nil }
@@ -219,8 +231,9 @@ struct AnalysisView: View {
     private func gradeFullScreen(_ route: GradeDetailRoute) -> some View {
         NavigationStack {
             ScrollView {
-                GradeDetailView(grade: route.grade, focusTitle: false, onClose: {},
-                                showsCloseButton: false)
+                GradeExpandedContent(grade: route.grade, snapshot: model.snapshot,
+                                     phase: associations.phases[route.context.termID] ?? .idle,
+                                     retry: { associations.load(termID: route.context.termID, force: true) })
                     .frame(maxWidth: 700)
                     .frame(maxWidth: .infinity)
             }
@@ -238,7 +251,10 @@ struct AnalysisView: View {
                 }
             }
         }
-        .onAppear { gradeDetail.markOpen(id: route.id) }
+        .onAppear {
+            gradeDetail.markOpen(id: route.id)
+            associations.load(termID: route.context.termID)
+        }
     }
 
     private func validateGradeDetail() {

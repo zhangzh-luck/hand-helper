@@ -7,6 +7,90 @@ final class AnalysisDataTests: XCTestCase {
     private let grades = #"[{"id":4,"term_id":8,"course_code":"C001","course_name":"机器学习","course_type":null,"credits":2.5,"score":"良好","final_exam_score":null,"usual_score":null,"grade_point":3.2,"weighted_grade_point":8,"exam_type":null,"makeup_flag":false,"retake_flag":true}]"#
     private let summary = #"{"total_courses":1,"total_credits":2.5,"earned_credits":2.5,"failed_courses":0,"average_score":71.25,"gpa":3.17,"gpa_note":"服务端估算"}"#
 
+    @MainActor
+    func testAssociationRequestsAreReusedAndInvalidated() async {
+        let path = "/api/v1/grades/course-associations?term_id=8"
+        let api = AnalysisAPIStub(responses: [path: "[]"])
+        let state = await makeState(user: "alice", api: api)
+        let store = GradeAssociationStore(state: state)
+        store.load(termID: 8)
+        store.load(termID: 8)
+        for _ in 0..<100 where store.phases[8] == .loading { await Task.yield() }
+        XCTAssertEqual(store.phases[8], .loaded([]))
+        store.load(termID: 8)
+        XCTAssertEqual(api.paths.filter { $0 == path }.count, 1)
+        store.invalidate()
+        XCTAssertNil(store.phases[8])
+        store.load(termID: 8)
+        for _ in 0..<100 where store.phases[8] == .loading { await Task.yield() }
+        XCTAssertEqual(api.paths.filter { $0 == path }.count, 2)
+    }
+
+    @MainActor
+    func testLateAssociationResponseCannotOverwriteNewGenerationOrOtherTerm() async {
+        let api = AssociationControlledAPI()
+        let state = await makeState(user: "alice", api: api)
+        let store = GradeAssociationStore(state: state)
+        store.load(termID: 8)
+        for _ in 0..<100 where api.pending.count < 1 { await Task.yield() }
+        store.invalidate()
+        store.load(termID: 8)
+        store.load(termID: 9)
+        for _ in 0..<100 where api.pending.count < 3 { await Task.yield() }
+        XCTAssertEqual(api.pending.count, 3)
+        api.finish(index: 1, result: .success("[]"))
+        api.finish(index: 2, result: .success("[]"))
+        for _ in 0..<100 where store.phases[8] == .loading || store.phases[9] == .loading { await Task.yield() }
+        api.finish(index: 0, result: .failure(APIError.connection))
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(store.phases[8], .loaded([]))
+        XCTAssertEqual(store.phases[9], .loaded([]))
+    }
+
+    @MainActor
+    func testAssociationFailureRetryAndUnsupportedAreDistinct() async {
+        let api = AssociationControlledAPI()
+        let state = await makeState(user: "alice", api: api)
+        let store = GradeAssociationStore(state: state)
+        store.load(termID: 8)
+        for _ in 0..<100 where api.pending.count < 1 { await Task.yield() }
+        api.finish(index: 0, result: .failure(APIError.connection))
+        for _ in 0..<100 where store.phases[8] == .loading { await Task.yield() }
+        if case .failed? = store.phases[8] {} else { XCTFail("网络错误应可重试") }
+        store.load(termID: 8, force: true)
+        for _ in 0..<100 where api.pending.count < 2 { await Task.yield() }
+        api.finish(index: 1, result: .success("[]"))
+        for _ in 0..<100 where store.phases[8] == .loading { await Task.yield() }
+        XCTAssertEqual(store.phases[8], .loaded([]))
+        store.load(termID: 9)
+        for _ in 0..<100 where api.pending.count < 3 { await Task.yield() }
+        api.finish(index: 2, result: .failure(APIError.invalidData(status: 404)))
+        for _ in 0..<100 where store.phases[9] == .loading { await Task.yield() }
+        XCTAssertEqual(store.phases[9], .unsupported)
+    }
+
+    @MainActor
+    func testIdentityChangeAndReplacementServiceIsolateLateResponse() async {
+        let oldAPI = AssociationControlledAPI()
+        let oldState = await makeState(user: "alice", api: oldAPI)
+        let oldStore = GradeAssociationStore(state: oldState)
+        oldStore.load(termID: 8)
+        for _ in 0..<100 where oldAPI.pending.isEmpty { await Task.yield() }
+        oldState.handleUnauthorized()
+        oldStore.invalidate()
+        let newAPI = AssociationControlledAPI()
+        let newState = await makeState(user: "bob", api: newAPI)
+        let newStore = GradeAssociationStore(state: newState)
+        newStore.load(termID: 8)
+        for _ in 0..<100 where newAPI.pending.isEmpty { await Task.yield() }
+        newAPI.finish(index: 0, result: .success("[]"))
+        for _ in 0..<100 where newStore.phases[8] == .loading { await Task.yield() }
+        oldAPI.finish(index: 0, result: .failure(APIError.connection))
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertNil(oldStore.phases[8])
+        XCTAssertEqual(newStore.phases[8], .loaded([]))
+    }
+
     func testPersistedGradeAndSummaryDecodeWithoutClientRecalculation() throws {
         let grade = try XCTUnwrap(JSONDecoder().decode([GradeRecord].self, from: Data(grades.utf8)).first)
         XCTAssertEqual(grade.courseName, "机器学习")
@@ -236,12 +320,26 @@ final class AnalysisDataTests: XCTestCase {
     }
 
     @MainActor
-    private func makeState(user: String, api: AnalysisAPIStub, cookie: String? = nil) async -> AppState {
+    private func makeState(user: String, api: any APIClientProtocol, cookie: String? = nil) async -> AppState {
         let preferences = UserDefaults(suiteName: UUID().uuidString)!
         let state = AppState(api: api, sessionStore: AnalysisSessionStub(cookie: cookie ?? "session=\(user)"),
                              authentication: AnalysisAuthStub(user: user), preferences: preferences)
         await state.restoreSession()
         return state
+    }
+}
+
+private final class AssociationControlledAPI: APIClientProtocol {
+    var pending: [CheckedContinuation<String, Error>?] = []
+    func request<Value: Decodable>(_ method: String, path: String, body: Data?,
+                                   preserveSessionOnPasswordError: Bool) async throws -> Value {
+        let json: String = try await withCheckedThrowingContinuation { continuation in pending.append(continuation) }
+        return try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    }
+    func finish(index: Int, result: Result<String, Error>) {
+        guard pending.indices.contains(index), let continuation = pending[index] else { return }
+        pending[index] = nil
+        continuation.resume(with: result)
     }
 }
 
