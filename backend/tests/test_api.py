@@ -246,6 +246,29 @@ def test_timetable_fidelity_api_retains_notes_and_class_metadata(monkeypatch):
         assert client.get(f"/api/v1/timetable?term_id={term_id}").json()["data"] == sessions
 
 
+def test_grade_associations_are_private_scoped_and_recomputed(monkeypatch):
+    from app import main
+    from app.importers.academic_files import parse_printed_timetable_document
+    rows = [["课表"], ["学年学期：2026-2027-1"], ["时间", "星期一"],
+            ["上午", "离线成绩分析测试\n教师甲(讲师)\n1-2[周]\n教室A\n[01-02]节"]]
+    monkeypatch.setattr(main, "parse_printed_timetable_xls_document", lambda _data: parse_printed_timetable_document(rows))
+    with TestClient(app) as client:
+        assert client.get("/api/v1/grades/course-associations").status_code == 401
+        headers = login_headers(client)
+        term_id, _ = import_test_grades(client, headers)
+        before = client.get(f"/api/v1/grades/course-associations?term_id={term_id}")
+        assert before.status_code == 200 and before.headers["cache-control"] == "no-store, private"
+        assert all(item["grade_term_id"] == term_id for item in before.json()["data"])
+        assert client.post("/api/v1/timetable/import-file", headers=headers,
+                           files={"file": ("test.xls", b"synthetic", "application/vnd.ms-excel")}).status_code == 200
+        after = client.get(f"/api/v1/grades/course-associations?term_id={term_id}").json()["data"]
+        item = next(x for x in after if x["grade_id"] == before.json()["data"][0]["grade_id"])
+        assert item["status"] == "candidate" and item["candidates"][0]["rules"][0]["teacher_raw"] == "教师甲(讲师)"
+        assert client.get("/api/v1/grades/course-associations?term_id=999999").json()["data"] == []
+        assert client.get("/api/v1/grades/course-associations?term_id=-1").status_code == 422
+        assert client.get("/api/v1/grades/course-associations?term_id=invalid").status_code == 422
+
+
 def test_custom_schedule_crud():
     with TestClient(app) as client:
         assert client.get("/api/v1/custom-schedules").status_code == 401

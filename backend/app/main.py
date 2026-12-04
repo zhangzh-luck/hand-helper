@@ -7,7 +7,7 @@ import json
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +26,7 @@ from app.ai_jobs import AiJobConflictError, AiJobError, cancel_job, create_or_re
 from app.security import client_ip, create_session, csrf_request_is_allowed, destroy_session, find_valid_session, login_rate_limiter, verify_admin_password
 from app.passkeys import PasskeyError, authentication_options, consume_challenge, issue_challenge, owner_for, registration_options, verify_authentication, verify_registration
 from app.life import router as life_router
+from app.grade_associations import grade_associations
 from app.services import import_grades, import_printed_timetable, period_times, plan_grade_import, rebuild_sessions, set_period_time, set_term_start_date
 from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls_document, parse_week_expression
 
@@ -100,7 +101,7 @@ async def session_auth_middleware(request: Request, call_next):
                 )
             request.state.session_id = raw_session_id
     result = await call_next(request)
-    if path in AUTH_RESPONSE_PATHS or path.startswith("/api/v1/life/"):
+    if path in AUTH_RESPONSE_PATHS or path.startswith("/api/v1/life/") or path == "/api/v1/grades/course-associations":
         result.headers["Cache-Control"] = "no-store, private"
         result.headers["Pragma"] = "no-cache"
     return result
@@ -645,6 +646,10 @@ async def grades(term_id:int|None=None, db:AsyncSession=Depends(get_db)):
     q=select(Grade).order_by(Grade.synced_at.desc());
     if term_id:q=q.where(Grade.term_id==term_id)
     return response([GradeOut.model_validate(x,from_attributes=True) for x in (await db.scalars(q)).all()])
+
+@app.get("/api/v1/grades/course-associations")
+async def grade_course_associations(term_id: int | None = Query(default=None, ge=1), db: AsyncSession = Depends(get_db)):
+    return response(await grade_associations(db, term_id))
 
 @app.delete("/api/v1/grades")
 async def delete_grades_for_term(term_id: int, db: AsyncSession = Depends(get_db)):
