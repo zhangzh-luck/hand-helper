@@ -87,6 +87,17 @@ class Course(TimestampMixin, Base):
     classroom: Mapped[str | None] = mapped_column(String(255), nullable=True)
     campus: Mapped[str | None] = mapped_column(String(255), nullable=True)
     term_id: Mapped[int] = mapped_column(ForeignKey("academic_terms.id"))
+    class_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    teaching_task_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    teacher_details: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TimetableNote(TimestampMixin, Base):
+    __tablename__ = "timetable_notes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    term_id: Mapped[int] = mapped_column(ForeignKey("academic_terms.id"), index=True)
+    source_note_id: Mapped[str] = mapped_column(String(128), unique=True)
+    raw_text: Mapped[str] = mapped_column(Text)
 
 class CourseRule(TimestampMixin, Base):
     __tablename__ = "course_rules"

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from webauthn.helpers import bytes_to_base64url
 from app.config import get_settings
 from app.db import Base, SessionLocal, engine, get_db
-from app.db_models import AiProviderSetting, AppProfile, AcademicTerm, Course, CourseRule, CourseSession, CustomSchedule, ManualCourse, Grade, GradeAiAnalysis, PasskeyCredential, PeriodTime
+from app.db_models import AiProviderSetting, AppProfile, AcademicTerm, Course, CourseRule, CourseSession, CustomSchedule, ManualCourse, Grade, GradeAiAnalysis, PasskeyCredential, PeriodTime, TimetableNote
 from app.schemas import AiConnectionTestOut, AiModelListOut, AiModelLookupInput, AiModelSelectionInput, AiProviderSettingInput, ApiError, ApiResponse, AppProfileInput, AppProfileOut, AuthMeOut, CourseSessionOut, CustomScheduleInput, CustomScheduleOut, GradeImportConfirmInput, GradeImportItem, GradeImportPreviewOut, ManualCourseInput, ManualCourseOut, GradeOut, LoginRequest, PasskeyCredentialOut, PasskeyDeleteRequest, PasskeyRegistrationOptionsRequest, PasskeyVerificationRequest, PeriodTimeInput, PeriodTimeOut, TermOut, TermStartDateInput
 from app.ai_analysis import AiConfigurationError, AiServiceError, analyze_grades, clear_grade_ai_analyses, delete_ai_setting, list_available_models, list_grade_ai_analyses, migrate_legacy_apikey_fun_setting, refresh_saved_models, save_ai_setting, select_saved_model, setting_out, test_ai_connection
 from app.ai_jobs import AiJobConflictError, AiJobError, cancel_job, create_or_reuse_job, get_job
@@ -27,7 +27,7 @@ from app.security import client_ip, create_session, csrf_request_is_allowed, des
 from app.passkeys import PasskeyError, authentication_options, consume_challenge, issue_challenge, owner_for, registration_options, verify_authentication, verify_registration
 from app.life import router as life_router
 from app.services import import_grades, import_printed_timetable, period_times, plan_grade_import, rebuild_sessions, set_period_time, set_term_start_date
-from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls, parse_week_expression
+from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls_document, parse_week_expression
 
 def response(data=None, error: ApiError | None = None, request_id: str | None = None):
     return ApiResponse(success=error is None, data=data, error=error, request_id=request_id or str(uuid.uuid4()), server_time=datetime.utcnow())
@@ -546,7 +546,7 @@ async def update_period_time(period_number: int, body: PeriodTimeInput, db: Asyn
     except ValueError as exc:
         raise HTTPException(422, str(exc))
 def make_session_out(row: CourseSession, course: Course, rule: CourseRule | None = None)->CourseSessionOut:
-    return CourseSessionOut(id=row.id,course_name=course.course_name,course_code=course.course_code,session_date=row.session_date,start_datetime=row.start_datetime,end_datetime=row.end_datetime,classroom=row.classroom,teacher=row.teacher,week_expression=rule.week_expression if rule else None,status=row.status,source="IMPORTED",term_id=course.term_id)
+    return CourseSessionOut(id=row.id,course_name=course.course_name,course_code=course.course_code,session_date=row.session_date,start_datetime=row.start_datetime,end_datetime=row.end_datetime,classroom=row.classroom,teacher=row.teacher,week_expression=rule.week_expression if rule else None,status=row.status,source="IMPORTED",term_id=course.term_id,class_label=course.class_label,teaching_task_id=course.teaching_task_id,teacher_details=json.loads(course.teacher_details) if course.teacher_details else None)
 
 async def manual_course_sessions(
     db: AsyncSession,
@@ -602,18 +602,40 @@ async def timetable_week(week_start:str, db:AsyncSession=Depends(get_db)):
     manual_sessions = await manual_course_sessions(db, start_date=start, end_date=end)
     return response(sorted([*course_sessions, *manual_sessions], key=lambda item: item.start_datetime))
 @app.post("/api/v1/timetable/import-file")
-async def timetable_import_file(file: UploadFile, db: AsyncSession = Depends(get_db)):
+async def timetable_import_file(request: Request, file: UploadFile, term_id: str | None = None, db: AsyncSession = Depends(get_db)):
     if not (file.filename or "").lower().endswith(".xls"):
         raise HTTPException(422, "请选择教务系统打印导出的 .xls 课表文件")
     content = await file.read(2_000_001)
     if len(content) > 2_000_000:
         raise HTTPException(422, "课表文件不能超过 2 MB")
     try:
-        source_term_id, raw_courses = parse_printed_timetable_xls(content)
-        courses_imported, sessions_generated = await import_printed_timetable(db, source_term_id, raw_courses)
+        source_term_id, raw_courses, notes = parse_printed_timetable_xls_document(content)
+        form_terms = (await request.form()).getlist("term_id")
+        selected_terms = request.query_params.getlist("term_id") + form_terms
+        if any(not isinstance(value, str) or value != source_term_id for value in selected_terms):
+            raise ValueError("所选学期与课表文件内部学期不一致，请核对后重试")
+        courses_imported, sessions_generated = await import_printed_timetable(db, source_term_id, raw_courses, notes)
     except (ImportParseError, ValueError) as exc:
         raise HTTPException(422, str(exc))
-    return response({"term_id": source_term_id, "courses_imported": courses_imported, "sessions_generated": sessions_generated, "ignored_notes": True})
+    return response({"term_id": source_term_id, "courses_imported": courses_imported, "sessions_generated": sessions_generated, "notes_imported": len(notes), "ignored_notes": False})
+
+@app.get("/api/v1/timetable/notes")
+async def timetable_notes(term_id: int, db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(TimetableNote).where(TimetableNote.term_id == term_id).order_by(TimetableNote.id))).all()
+    return response([{"id": row.id, "term_id": row.term_id, "raw_text": row.raw_text} for row in rows])
+
+@app.get("/api/v1/timetable/imported-rules")
+async def timetable_imported_rules(term_id: int, db: AsyncSession = Depends(get_db)):
+    rows = (await db.execute(select(Course, CourseRule).join(CourseRule, CourseRule.course_id == Course.id)
+                             .where(Course.term_id == term_id).order_by(Course.id, CourseRule.id))).all()
+    return response([{"course_id": course.id, "rule_id": rule.id, "term_id": course.term_id,
+                      "course_name": course.course_name, "course_code": course.course_code or None,
+                      "teaching_task_id": course.teaching_task_id, "class_label": course.class_label,
+                      "teacher": course.teacher, "teacher_details": json.loads(course.teacher_details) if course.teacher_details else None,
+                      "classroom": course.classroom, "campus": course.campus,
+                      "weekday": rule.weekday, "start_period": rule.start_period,
+                      "end_period": rule.end_period, "week_expression": rule.week_expression,
+                      "raw_text": rule.raw_text} for course, rule in rows])
 @app.post("/api/v1/timetable/rebuild-sessions")
 async def timetable_rebuild(term_id:int, db:AsyncSession=Depends(get_db)):
     try: return response({"sessions_generated":await rebuild_sessions(db,term_id)})

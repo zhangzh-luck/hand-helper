@@ -29,6 +29,14 @@ class RawCourse:
     end_time: str
     week_expression: str
     raw_text: str = ""
+    class_label: str | None = None
+    legacy_source_id: str | None = None
+
+
+@dataclass
+class RawTimetableNote:
+    source_note_id: str
+    raw_text: str
 
 
 @dataclass
@@ -63,8 +71,8 @@ class RawGrade:
 
 _TERM_PATTERN = re.compile(r"(20\d{2})\s*[-—–－]\s*(20\d{2})\s*[-—–－]?\s*([12])")
 _PRINTED_TERM_PATTERN = re.compile(r"学年学期\s*[：:]\s*(\d{4}-\d{4}-[12])")
-_PRINTED_WEEK_PATTERN = re.compile(r"(?:第\s*)?([0-9,，、\-—]+)\s*(?:\[|（|\()?[周週](?:\]|）|\))?")
-_PRINTED_PERIOD_PATTERN = re.compile(r"\[(\d{1,2})\s*[-—至]\s*(\d{1,2})\]\s*节")
+_PRINTED_WEEK_PATTERN = re.compile(r"(?:第\s*)?([0-9,，、\-—\s]+)\s*(?:\[|（|\()?[周週](?:\]|）|\))?\s*(?:[（(]([单双])[）)]|([单双]))?")
+_PRINTED_PERIOD_PATTERN = re.compile(r"\[(\d{1,2})(?:\s*[-—至]\s*(\d{1,2}))+\]\s*节")
 
 
 def validate_term_id(value: str) -> str:
@@ -85,7 +93,9 @@ def _normalise_printed_week_expression(value: str) -> str | None:
     match = _PRINTED_WEEK_PATTERN.search(value)
     if not match:
         return None
-    return f"{match.group(1).replace('，', ',').replace('、', ',').replace('—', '-')}周"
+    weeks = re.sub(r"\s+", "", match.group(1)).replace('，', ',').replace('、', ',').replace('—', '-')
+    parity = match.group(2) or match.group(3)
+    return f"{weeks}周" + (f"({parity})" if parity else "")
 
 
 def _is_class_label(value: str) -> bool:
@@ -117,40 +127,79 @@ def parse_week_expression(expression: str) -> set[int]:
     return {week for week in weeks if (not odd or week % 2) and (not even or not week % 2)}
 
 
-def parse_printed_timetable_grid(rows: list[list[str]]) -> tuple[str, list[RawCourse]]:
+def parse_printed_timetable_document(rows: list[list[str]]) -> tuple[str, list[RawCourse], list[RawTimetableNote]]:
     if len(rows) < 4:
         raise ImportParseError("课表文件结构变化：缺少课程网格")
     term_id = _term_from_text(" ".join(" ".join(row) for row in rows[:3]))
     if not term_id:
         raise ImportParseError("课表文件结构变化：未找到学年学期")
     courses: list[RawCourse] = []
+    notes: list[RawTimetableNote] = []
+    seen: dict[str, RawCourse] = {}
     for row in rows[3:]:
         if row and str(row[0]).strip().startswith("备注"):
+            text = " ".join(str(value or "").strip() for value in row[1:]).strip()
+            text = re.sub(r"^备注\s*[：:]\s*", "", text)
+            for note in re.split(r"[;；]", text):
+                note = note.strip()
+                if note:
+                    note_id = hashlib.sha256(f"printed-note|{term_id}|{note}".encode()).hexdigest()
+                    if note_id not in {item.source_note_id for item in notes}:
+                        notes.append(RawTimetableNote(note_id, note))
             break
         for weekday, value in enumerate(row[1:8], start=1):
             text = str(value or "").strip()
             if not text:
                 continue
             lines = [line.strip() for line in re.split(r"[\r\n]+", text) if line.strip()]
-            period_line = next((line for line in lines if _PRINTED_PERIOD_PATTERN.search(line)), None)
-            week_line = next((line for line in lines if _normalise_printed_week_expression(line)), None)
-            if not period_line or not week_line:
-                raise ImportParseError("课表文件结构变化：课程格缺少周次或节次")
-            period_match = _PRINTED_PERIOD_PATTERN.search(period_line)
-            assert period_match
-            start_period, end_period = map(int, period_match.groups())
-            if not 1 <= start_period <= end_period <= 13:
-                raise ImportParseError(f"课表文件中的节次不受支持：{start_period}-{end_period}")
-            week_index = lines.index(week_line)
-            teacher_candidates = [line for line in lines[1:week_index] if not _is_class_label(line)]
-            classroom_candidates = [line for line in lines[week_index + 1:] if line != period_line]
-            week_expression = _normalise_printed_week_expression(week_line)
-            assert week_expression
-            source_id = hashlib.sha256(f"printed-xls|{term_id}|{weekday}|{start_period}|{text}".encode("utf-8")).hexdigest()
-            courses.append(RawCourse(source_id, "", lines[0], teacher_candidates[-1] if teacher_candidates else None, None, classroom_candidates[0] if classroom_candidates else None, None, weekday, start_period, end_period, "", "", week_expression, text))
+            start = 0
+            cell_seen: set[str] = set()
+            for index, line in enumerate(lines):
+                period_match = _PRINTED_PERIOD_PATTERN.search(line)
+                if not period_match:
+                    continue
+                block = lines[start:index + 1]
+                start = index + 1
+                week_index = next((i for i, item in enumerate(block) if _normalise_printed_week_expression(item)), None)
+                if week_index is None or week_index == 0:
+                    raise ImportParseError("课表文件结构变化：课程格缺少周次或课程名称")
+                start_period, end_period = map(int, period_match.groups())
+                period_values = [int(value) for value in re.findall(r"\d+", period_match.group())]
+                if len(period_values) > 2 and period_values != list(range(start_period, end_period + 1)):
+                    raise ImportParseError("课表节次不连续，无法安全导入")
+                if not 1 <= start_period <= end_period <= 13:
+                    raise ImportParseError(f"课表文件中的节次不受支持：{start_period}-{end_period}")
+                week_expression = _normalise_printed_week_expression(block[week_index])
+                assert week_expression
+                parse_week_expression(week_expression)
+                labels = [item for item in block[1:week_index] if _is_class_label(item)]
+                teachers = [item for item in block[1:week_index] if not _is_class_label(item)]
+                classrooms = block[week_index + 1:-1]
+                if len(labels) > 1 or len(teachers) > 1 or len(classrooms) > 1:
+                    raise ImportParseError("课表课程格教师或地点结构存在歧义，请核对原文件")
+                block_text = "\n".join(block)
+                source_id = hashlib.sha256(f"printed-v2|{term_id}|{weekday}|{block_text}".encode()).hexdigest()
+                legacy_id = hashlib.sha256(f"printed-xls|{term_id}|{weekday}|{start_period}|{text}".encode()).hexdigest() if len(block) == index + 1 else None
+                if source_id in cell_seen:
+                    raise ImportParseError("同一课表格中存在无法区分的重复安排")
+                cell_seen.add(source_id)
+                if source_id in seen:
+                    if seen[source_id].legacy_source_id is None:
+                        seen[source_id].legacy_source_id = legacy_id
+                    continue
+                course = RawCourse(source_id, "", block[0], teachers[0] if teachers else None, None, classrooms[0] if classrooms else None, None, weekday, start_period, end_period, "", "", week_expression, block_text, labels[0] if len(labels) == 1 else None, legacy_id)
+                seen[source_id] = course
+                courses.append(course)
+            if start != len(lines):
+                raise ImportParseError("课表课程格存在无法识别的剩余内容")
     if not courses:
         raise ImportParseError("课表文件中没有可导入的理论课程")
-    return term_id, courses
+    return term_id, courses, notes
+
+
+def parse_printed_timetable_grid(rows: list[list[str]]) -> tuple[str, list[RawCourse]]:
+    term, courses, _ = parse_printed_timetable_document(rows)
+    return term, courses
 
 
 def _xls_rows(content: bytes, label: str) -> list[list[str]]:
@@ -158,15 +207,29 @@ def _xls_rows(content: bytes, label: str) -> list[list[str]]:
         raise ImportParseError(f"仅支持教务系统导出的 .xls {label}文件")
     try:
         import xlrd
-        workbook = xlrd.open_workbook(file_contents=content, on_demand=True)
+        workbook = xlrd.open_workbook(file_contents=content, on_demand=True, formatting_info=(label == "课表"))
         sheet = workbook.sheet_by_index(0)
+        if label == "课表":
+            for row_start, row_end, col_start, col_end in sheet.merged_cells:
+                # A vertically merged course is represented once by its top-left cell.
+                # A merge spanning weekdays has no unambiguous scheduling meaning.
+                if row_start >= 3 and col_start >= 1 and col_end - col_start > 1:
+                    first = str(sheet.cell_value(row_start, 0)).strip()
+                    if not first.startswith("备注"):
+                        raise ImportParseError("课表课程格跨星期合并，无法安全判断排课")
         return [[str(sheet.cell_value(row, col)).strip() for col in range(sheet.ncols)] for row in range(sheet.nrows)]
+    except ImportParseError:
+        raise
     except Exception as exc:
         raise ImportParseError(f"{label}文件无法读取，请重新从教务系统导出 .xls 文件") from exc
 
 
 def parse_printed_timetable_xls(content: bytes) -> tuple[str, list[RawCourse]]:
     return parse_printed_timetable_grid(_xls_rows(content, "课表"))
+
+
+def parse_printed_timetable_xls_document(content: bytes) -> tuple[str, list[RawCourse], list[RawTimetableNote]]:
+    return parse_printed_timetable_document(_xls_rows(content, "课表"))
 
 
 def _normalise_header(value: str) -> str:

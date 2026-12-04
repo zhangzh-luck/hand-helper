@@ -47,7 +47,7 @@ def client(tmp_path_factory):
             "SELECT display_name FROM app_profiles WHERE id=1"
         ).fetchone() == ("migration sentinel",)
         assert connection.execute("SELECT version_num FROM alembic_version").fetchone() == (
-            "0019_grade_fidelity",
+            "0020_timetable_fidelity",
         )
     from app.main import app
 

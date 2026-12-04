@@ -17,6 +17,10 @@ struct CourseSession: Codable, Equatable, Identifiable {
     let weekday: Int?
     let startPeriod: Int?
     let endPeriod: Int?
+    var courseCode: String? = nil
+    var classLabel: String? = nil
+    var teachingTaskID: String? = nil
+    var teacherDetails: [CourseTeacher]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, teacher, source, weekday
@@ -30,10 +34,18 @@ struct CourseSession: Codable, Equatable, Identifiable {
         case termID = "term_id"
         case startPeriod = "start_period"
         case endPeriod = "end_period"
+        case courseCode = "course_code", classLabel = "class_label"
+        case teachingTaskID = "teaching_task_id", teacherDetails = "teacher_details"
     }
 
     var start: Date? { BackendDate.parse(startDateTime) }
     var end: Date? { BackendDate.parse(endDateTime) }
+}
+
+struct CourseTeacher: Codable, Equatable {
+    let name: String?
+    let title: String?
+    let raw: String
 }
 
 // Flutter stores these rules locally and expands them using term start dates

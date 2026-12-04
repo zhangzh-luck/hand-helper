@@ -5,6 +5,19 @@ import UIKit
 @testable import HandHelperNative
 
 final class TodayTests: XCTestCase {
+    func testCourseSessionDecodesOldAndExtendedMetadata() throws {
+        let old = #"{"id":1,"course_name":"脱敏课程","session_date":"2024-09-02","start_datetime":"2024-09-02T08:30:00","end_datetime":"2024-09-02T10:05:00"}"#
+        let decoder = JSONDecoder()
+        let oldValue = try decoder.decode(CourseSession.self, from: Data(old.utf8))
+        XCTAssertNil(oldValue.classLabel)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(old.utf8)) as? [String: Any])
+        object["class_label"] = "班01"
+        object["teacher_details"] = [["name": "教师甲", "title": "讲师", "raw": "教师甲(讲师)"]]
+        let value = try decoder.decode(CourseSession.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(value.classLabel, "班01")
+        XCTAssertEqual(value.teacherDetails?.first?.title, "讲师")
+        XCTAssertNil(value.teachingTaskID)
+    }
     @MainActor
     func testAppearanceReusesConfirmedStateAndRefreshesAfterDayOrIdentityChange() async {
         let repo = TodayReadStateRepository()

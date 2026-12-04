@@ -207,6 +207,45 @@ def test_grade_source_upsert_and_conflict_are_atomic():
         assert client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"] == preserved
 
 
+def test_timetable_fidelity_api_retains_notes_and_class_metadata(monkeypatch):
+    from app import main
+    from app.importers.academic_files import parse_printed_timetable_document
+    rows = [["课表"], ["学年学期：2026-2027-1"], ["时间", "星期一"],
+            ["上午", "脱敏课程\n(班01)\n教师甲(讲师)\n1-2[周]\n教室A\n[01-02]节"],
+            ["备注", "备注：脱敏实践;"]]
+    monkeypatch.setattr(main, "parse_printed_timetable_xls_document", lambda _data: parse_printed_timetable_document(rows))
+    with TestClient(app) as client:
+        assert client.get("/api/v1/timetable/notes?term_id=1").status_code == 401
+        assert client.get("/api/v1/timetable/imported-rules?term_id=1").status_code == 401
+        headers = login_headers(client)
+        conflict = client.post("/api/v1/timetable/import-file?term_id=2025-2026-2", headers=headers,
+                               files={"file": ("wrong-filename.xls", b"synthetic", "application/vnd.ms-excel")})
+        assert conflict.status_code == 422 and "不一致" in conflict.text
+        form_conflict = client.post("/api/v1/timetable/import-file", headers=headers,
+                                    data={"term_id": "2025-2026-2"},
+                                    files={"file": ("wrong-filename.xls", b"synthetic", "application/vnd.ms-excel")})
+        assert form_conflict.status_code == 422 and "不一致" in form_conflict.text
+        result = client.post("/api/v1/timetable/import-file", headers=headers,
+                             files={"file": ("wrong-filename.xls", b"synthetic", "application/vnd.ms-excel")})
+        assert result.status_code == 200 and result.json()["data"]["term_id"] == "2026-2027-1"
+        term_id = next(t["id"] for t in client.get("/api/v1/terms").json()["data"] if t["source_term_id"] == "2026-2027-1")
+        rules = client.get(f"/api/v1/timetable/imported-rules?term_id={term_id}").json()["data"]
+        rule = next(rule for rule in rules if rule["course_name"] == "脱敏课程")
+        assert rule["class_label"] == "(班01)" and rule["teacher_details"][0]["title"] == "讲师"
+        assert rule["course_code"] is None and rule["teaching_task_id"] is None
+        notes = client.get(f"/api/v1/timetable/notes?term_id={term_id}").json()["data"]
+        assert any(note["raw_text"] == "脱敏实践" for note in notes)
+        sessions = client.get(f"/api/v1/timetable?term_id={term_id}").json()["data"]
+        assert all(session["course_name"] != "脱敏实践" for session in sessions)
+        assert client.get("/api/v1/timetable/notes?term_id=999999").json()["data"] == []
+        again = client.post("/api/v1/timetable/import-file", headers=headers,
+                            files={"file": ("wrong-filename.xls", b"synthetic", "application/vnd.ms-excel")})
+        assert again.status_code == 200
+        assert client.get(f"/api/v1/timetable/imported-rules?term_id={term_id}").json()["data"] == rules
+        assert client.get(f"/api/v1/timetable/notes?term_id={term_id}").json()["data"] == notes
+        assert client.get(f"/api/v1/timetable?term_id={term_id}").json()["data"] == sessions
+
+
 def test_custom_schedule_crud():
     with TestClient(app) as client:
         assert client.get("/api/v1/custom-schedules").status_code == 401

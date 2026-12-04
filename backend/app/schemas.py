@@ -100,6 +100,9 @@ class CourseSessionOut(BaseModel):
     weekday: int | None = None
     start_period: int | None = None
     end_period: int | None = None
+    class_label: str | None = None
+    teaching_task_id: str | None = None
+    teacher_details: list[dict[str, str | None]] | None = None
 
 class CustomScheduleInput(BaseModel):
     title: str = Field(min_length=1, max_length=200)
