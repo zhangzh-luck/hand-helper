@@ -139,15 +139,11 @@ struct AnalysisView: View {
                 }
             }
             .onChange(of: state.authenticationRevision) { _, _ in
-                associations.invalidate()
                 gradeDetail.clear()
                 deleteTermID = nil
                 wallpaperImage = nil
                 model.authenticationDidChange()
                 if state.selectedTab == .analysis { loadWallpaper() }
-            }
-            .onChange(of: state.canAccessPrivateData) { _, allowed in
-                if !allowed { associations.invalidate() }
             }
             .onChange(of: state.analysisWallpaperVersion) { _, _ in loadWallpaper() }
             .onChange(of: scenePhase) { _, phase in
@@ -161,18 +157,14 @@ struct AnalysisView: View {
                 if deleteConfirmation.request?.kind == .grades { deleteConfirmation.clear() }
             }
             .onChange(of: model.snapshot) { _, _ in
-                associations.invalidate()
-                if let route = gradeDetail.route { associations.load(termID: route.context.termID) }
                 validateGradeDetail()
                 if deleteTermID != nil, model.selectedData?.grades.isEmpty != false {
                     self.deleteTermID = nil
                     if deleteConfirmation.request?.kind == .grades { deleteConfirmation.clear() }
                 }
             }
-            .onChange(of: state.courseSnapshotVersion) { _, _ in
-                associations.invalidate()
-                if let route = gradeDetail.route { associations.load(termID: route.context.termID) }
-            }
+            .modifier(GradeAssociationInvalidation(state: state, model: model,
+                                                   detail: gradeDetail, store: associations))
             .onChange(of: gradeDetail.route?.id) { _, id in
                 if id == nil { presentedGrade = nil }
             }
@@ -513,6 +505,29 @@ struct AnalysisView: View {
         }
     }
 
+}
+
+@MainActor
+private struct GradeAssociationInvalidation: ViewModifier {
+    @ObservedObject var state: AppState
+    @ObservedObject var model: AnalysisViewModel
+    @ObservedObject var detail: GradeDetailCoordinator
+    @ObservedObject var store: GradeAssociationStore
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: state.authenticationRevision) { _, _ in store.invalidate() }
+            .onChange(of: state.canAccessPrivateData) { _, allowed in
+                if !allowed { store.invalidate() }
+            }
+            .onChange(of: model.snapshot) { _, _ in reload() }
+            .onChange(of: state.courseSnapshotVersion) { _, _ in reload() }
+    }
+
+    private func reload() {
+        store.invalidate()
+        if let route = detail.route { store.load(termID: route.context.termID) }
+    }
 }
 
 struct GradeZoomSourceID: Hashable {
