@@ -7,6 +7,7 @@ struct ScheduleEditorRoute: Identifiable {
     let schedule: CustomSchedule?
     let now: Date
     let revision: Int
+    let usesFullScreen: Bool
     let onSave: ScheduleEditorSaveAction
 }
 
@@ -17,11 +18,13 @@ final class ScheduleEditorCoordinator: ObservableObject {
     private var isDismissing = false
 
     var isPresenting: Bool { route != nil }
+    var isOverlayPresenting: Bool { route != nil && route?.usesFullScreen == false }
 
-    func present(schedule: CustomSchedule?, now: Date, revision: Int,
+    func present(schedule: CustomSchedule?, now: Date, revision: Int, usesFullScreen: Bool = false,
                  onSave: @escaping ScheduleEditorSaveAction) {
         guard route == nil else { return }
-        route = ScheduleEditorRoute(schedule: schedule, now: now, revision: revision, onSave: onSave)
+        route = ScheduleEditorRoute(schedule: schedule, now: now, revision: revision,
+                                    usesFullScreen: usesFullScreen, onSave: onSave)
         isVisible = false
         isDismissing = false
     }
@@ -54,6 +57,11 @@ final class ScheduleEditorCoordinator: ObservableObject {
         isVisible = false
         isDismissing = false
     }
+
+    func finishFullScreenDismissal(id: UUID) {
+        guard route?.id == id, route?.usesFullScreen == true else { return }
+        clear()
+    }
 }
 
 struct ScheduleEditorOverlay: View {
@@ -62,7 +70,7 @@ struct ScheduleEditorOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        if let route = coordinator.route {
+        if let route = coordinator.route, !route.usesFullScreen {
             GeometryReader { geometry in
                 ZStack {
                     Color.black
@@ -113,6 +121,7 @@ struct ScheduleEditorView: View {
     let maximumFormHeight: CGFloat
     let onSave: ScheduleEditorSaveAction
     let onClose: () -> Void
+    let fullScreen: Bool
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -126,15 +135,18 @@ struct ScheduleEditorView: View {
     @State private var error: String?
     @State private var showDiscardConfirmation = false
     @State private var measuredFormHeight: CGFloat?
+    @State private var isSaving = false
 
     init(schedule: CustomSchedule?, now: Date,
          maximumFormHeight: CGFloat,
-         onSave: @escaping ScheduleEditorSaveAction, onClose: @escaping () -> Void) {
+         onSave: @escaping ScheduleEditorSaveAction, onClose: @escaping () -> Void,
+         fullScreen: Bool = false) {
         self.schedule = schedule
         self.now = now
         self.maximumFormHeight = maximumFormHeight
         self.onSave = onSave
         self.onClose = onClose
+        self.fullScreen = fullScreen
         _title = State(initialValue: schedule?.title ?? "")
         let parsedDate: Date?
         if let raw = schedule?.date {
@@ -155,6 +167,18 @@ struct ScheduleEditorView: View {
     }
 
     var body: some View {
+        Group {
+            if fullScreen { fullScreenForm }
+            else { overlayForm }
+        }
+        .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirmation) {
+            Button("放弃更改", role: .destructive) { onClose() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("当前填写的安排尚未保存。") }
+        .onAppear { titleIsFocused = true }
+    }
+
+    private var overlayForm: some View {
         VStack(spacing: 0) {
             header
             Divider()
@@ -177,16 +201,59 @@ struct ScheduleEditorView: View {
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
-        .confirmationDialog("放弃未保存的更改？", isPresented: $showDiscardConfirmation) {
-            Button("放弃更改", role: .destructive) { onClose() }
-            Button("继续编辑", role: .cancel) {}
-        } message: { Text("当前填写的安排尚未保存。") }
         .onPreferenceChange(ScheduleEditorFormHeightKey.self) { height in
             guard height > 0,
                   measuredFormHeight.map({ abs($0 - height) > 0.5 }) ?? true else { return }
             measuredFormHeight = height
         }
-        .onAppear { titleIsFocused = true }
+    }
+
+    private var fullScreenForm: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("例如：提交课程作业", text: $title)
+                        .onChange(of: title) { _, value in
+                            if value.count > 200 { title = String(value.prefix(200)) }
+                        }
+                        .accessibilityIdentifier("scheduleEditorTitle")
+                } header: {
+                    Text("安排事项").accessibilityFocused($titleIsFocused)
+                }
+                Section {
+                    DatePicker("日期", selection: $date, in: Calendar.current.startOfDay(for: now)...,
+                               displayedComponents: .date)
+                        .environment(\.locale, Locale(identifier: "zh_CN"))
+                    DatePicker("开始时间", selection: $time, displayedComponents: .hourAndMinute)
+                    Toggle("设置结束时间", isOn: $hasEndTime)
+                    if hasEndTime {
+                        DatePicker("结束时间", selection: $endTime, displayedComponents: .hourAndMinute)
+                    }
+                } footer: {
+                    Text("只能添加今天及以后的安排；结束时间须晚于同一天的开始时间。未设置结束时间的安排仍按开始时间排序。")
+                }
+                if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("scheduleEditorError") } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("添加安排").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: save) { Image(systemName: "checkmark") }
+                        .disabled(!canSave).accessibilityLabel("保存安排")
+                        .accessibilityIdentifier("scheduleEditorSave")
+                }
+            }
+        }
+        // Keep all gesture-based dismissal disabled until draft-safe Zoom gestures are verified.
+        .interactiveDismissDisabled(true)
+    }
+
+    private var canSave: Bool {
+        let validTitle = !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !isSaving && validTitle && (!hasEndTime || ScheduleTimeRange.valid(start: timeValue, end: clockValue(endTime)))
     }
 
     private var header: some View {
@@ -326,6 +393,9 @@ struct ScheduleEditorView: View {
     }
 
     private func save() {
+        guard !isSaving else { return }
+        isSaving = true
+        defer { isSaving = false }
         do {
             try onSave(schedule?.id, title, date, timeValue, endTimeValue)
             onClose()

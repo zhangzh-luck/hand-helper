@@ -659,6 +659,39 @@ final class TodayTests: XCTestCase {
     }
 
     @MainActor
+    func testScheduleFullScreenAndOverlayAreExclusiveUntilDismissal() throws {
+        let coordinator = ScheduleEditorCoordinator()
+        let day = localDate(2026, 10, 23, 12, 0)
+        coordinator.present(schedule: nil, now: day, revision: 7, usesFullScreen: true) { _, _, _, _, _ in }
+        let id = try XCTUnwrap(coordinator.route?.id)
+        XCTAssertTrue(coordinator.isPresenting)
+        XCTAssertFalse(coordinator.isOverlayPresenting)
+        coordinator.present(schedule: nil, now: day, revision: 7) { _, _, _, _, _ in }
+        XCTAssertEqual(coordinator.route?.id, id)
+        coordinator.finishFullScreenDismissal(id: UUID())
+        XCTAssertEqual(coordinator.route?.id, id)
+        coordinator.finishFullScreenDismissal(id: id)
+        XCTAssertNil(coordinator.route)
+        coordinator.present(schedule: nil, now: day, revision: 8) { _, _, _, _, _ in }
+        XCTAssertTrue(coordinator.isOverlayPresenting)
+        coordinator.finishFullScreenDismissal(id: try XCTUnwrap(coordinator.route?.id))
+        XCTAssertTrue(coordinator.isOverlayPresenting)
+    }
+
+    @MainActor
+    func testStaleFullScreenDismissalDoesNotClearNewAccountRoute() throws {
+        let coordinator = ScheduleEditorCoordinator()
+        let day = localDate(2026, 10, 23, 12, 0)
+        coordinator.present(schedule: nil, now: day, revision: 7, usesFullScreen: true) { _, _, _, _, _ in }
+        let old = try XCTUnwrap(coordinator.route?.id)
+        coordinator.clear()
+        coordinator.present(schedule: nil, now: day, revision: 8, usesFullScreen: true) { _, _, _, _, _ in }
+        let current = try XCTUnwrap(coordinator.route?.id)
+        coordinator.finishFullScreenDismissal(id: old)
+        XCTAssertEqual(coordinator.route?.id, current)
+    }
+
+    @MainActor
     func testScheduleEditorCoordinatorIgnoresStaleDismissalAfterContextClear() throws {
         let coordinator = ScheduleEditorCoordinator()
         let day = localDate(2026, 10, 23, 12, 0)

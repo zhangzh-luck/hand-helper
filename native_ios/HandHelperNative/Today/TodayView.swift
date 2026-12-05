@@ -139,6 +139,50 @@ struct TodayEqualHeightRow: Layout {
     }
 }
 
+private struct ScheduleHeaderLayout: Layout {
+    let forceVertical: Bool
+    private let spacing: CGFloat = 12
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, +) + spacing
+        guard subviews.count > 1 else {
+            let size = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+            return CGSize(width: width, height: size.height)
+        }
+        let first = subviews[0].sizeThatFits(.unspecified)
+        let second = subviews[1].sizeThatFits(.unspecified)
+        let vertical = forceVertical || first.width + spacing + second.width > width
+        let heading = vertical ? subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)) : first
+        return CGSize(width: width, height: vertical ? heading.height + spacing + second.height : max(first.height, second.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        guard subviews.count > 1 else {
+            first.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+            return
+        }
+        let heading = first.sizeThatFits(.unspecified)
+        let button = subviews[1].sizeThatFits(.unspecified)
+        if forceVertical || heading.width + spacing + button.width > bounds.width {
+            let size = first.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            first.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + size.height + spacing), anchor: .topLeading, proposal: .unspecified)
+        } else {
+            first.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+            subviews[1].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+        }
+    }
+}
+
+private struct ScheduleZoomSource: ViewModifier {
+    let namespace: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.matchedTransitionSource(id: "today.addSchedule", in: namespace) }
+        else { content }
+    }
+}
+
 @MainActor
 struct TodayView: View {
     @ObservedObject private var state: AppState
@@ -173,6 +217,10 @@ struct TodayView: View {
     @State private var selectionDay: String?
     @State private var followsCurrent = true
     @State private var appearanceRefreshPending = false
+    @Namespace private var scheduleZoomNamespace
+    @State private var scheduleCover: ScheduleEditorRoute?
+    @State private var scheduleCoverRouteID: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(state: AppState, onAvatarPreview: @escaping @MainActor (TodayAvatarPreviewRoute) -> Void,
          avatarPreviewCoordinator: AvatarPreviewCoordinator,
@@ -250,6 +298,30 @@ struct TodayView: View {
         .sheet(isPresented: $quickEntryOpen) {
             LedgerEditorSheet(model: ledgerModel, transaction: nil, didChange: refreshLifeDashboard)
         }
+        .onChange(of: scheduleEditor.route?.id) { _, id in
+            if id == nil { scheduleCover = nil }
+        }
+        .fullScreenCover(item: $scheduleCover, onDismiss: finishScheduleCover) { route in
+            if #available(iOS 18.0, *), !reduceMotion {
+                scheduleFullScreen(route)
+                    .navigationTransition(.zoom(sourceID: "today.addSchedule", in: scheduleZoomNamespace))
+            } else {
+                scheduleFullScreen(route)
+            }
+        }
+    }
+
+    private func finishScheduleCover() {
+        if let id = scheduleCoverRouteID { scheduleEditor.finishFullScreenDismissal(id: id) }
+        scheduleCoverRouteID = nil
+    }
+
+    private func scheduleFullScreen(_ route: ScheduleEditorRoute) -> some View {
+        ScheduleEditorView(schedule: nil, now: route.now, maximumFormHeight: 0,
+                           onSave: route.onSave, onClose: {
+            guard scheduleEditor.route?.id == route.id else { return }
+            scheduleCover = nil
+        }, fullScreen: true)
     }
 
     private var page: some View {
@@ -584,26 +656,10 @@ struct TodayView: View {
         }
     }
 
-    @ViewBuilder
     private var scheduleHeader: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 12) {
-                scheduleHeading
-                if state.canAccessPrivateData { addScheduleButton }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 12) {
-                    scheduleHeading.fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    if state.canAccessPrivateData { addScheduleButton.fixedSize(horizontal: true, vertical: false) }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    scheduleHeading
-                    if state.canAccessPrivateData { addScheduleButton }
-                }
-            }
+        ScheduleHeaderLayout(forceVertical: dynamicTypeSize.isAccessibilitySize) {
+            scheduleHeading
+            if state.canAccessPrivateData { addScheduleButton }
         }
     }
 
@@ -657,14 +713,20 @@ struct TodayView: View {
                 button.buttonStyle(.borderedProminent)
             }
         }
+        .modifier(ScheduleZoomSource(namespace: scheduleZoomNamespace))
     }
 
     private func presentScheduleEditor(schedule: CustomSchedule?, revision: Int) {
-        guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-        scheduleEditor.present(schedule: schedule, now: model.now, revision: revision) { id, title, date, time, endTime in
+        guard scheduleCoverRouteID == nil, (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+        let fullScreen = schedule == nil && UIDevice.current.userInterfaceIdiom != .pad
+        scheduleEditor.present(schedule: schedule, now: model.now, revision: revision, usesFullScreen: fullScreen) { id, title, date, time, endTime in
             _ = try state.requireCurrentAccount(revision: revision)
             try model.saveSchedule(id: id, title: title, date: date, time: time, endTime: endTime)
             try? state.localScheduleDidChange(revision: revision)
+        }
+        if fullScreen, let route = scheduleEditor.route, route.usesFullScreen, route.revision == revision {
+            scheduleCoverRouteID = route.id
+            scheduleCover = route
         }
     }
 

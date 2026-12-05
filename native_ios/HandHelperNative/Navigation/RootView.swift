@@ -42,10 +42,10 @@ struct RootView: View {
                     .ignoresSafeArea()
                     .allowsHitTesting(avatarPreview == nil && !timetableDetail.isOverlayPresenting &&
                                       !deleteConfirmation.isPresenting &&
-                                      !scheduleEditor.isPresenting && !manualCourseEditor.isPresenting)
+                                      !scheduleEditor.isOverlayPresenting && !manualCourseEditor.isPresenting)
                     .accessibilityHidden(avatarPreview != nil || timetableDetail.isOverlayPresenting ||
                                          deleteConfirmation.isPresenting ||
-                                         scheduleEditor.isPresenting || manualCourseEditor.isPresenting)
+                                         scheduleEditor.isOverlayPresenting || manualCourseEditor.isPresenting)
             }
             if let avatarPreview,
                state.entry == .main, state.selectedTab == .today,
