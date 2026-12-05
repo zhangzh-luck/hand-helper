@@ -40,10 +40,10 @@ struct RootView: View {
                                    scheduleEditor: scheduleEditor,
                                    manualCourseEditor: manualCourseEditor)
                     .ignoresSafeArea()
-                    .allowsHitTesting(avatarPreview == nil && !timetableDetail.isPresenting &&
+                    .allowsHitTesting(avatarPreview == nil && !timetableDetail.isOverlayPresenting &&
                                       !deleteConfirmation.isPresenting &&
                                       !scheduleEditor.isPresenting && !manualCourseEditor.isPresenting)
-                    .accessibilityHidden(avatarPreview != nil || timetableDetail.isPresenting ||
+                    .accessibilityHidden(avatarPreview != nil || timetableDetail.isOverlayPresenting ||
                                          deleteConfirmation.isPresenting ||
                                          scheduleEditor.isPresenting || manualCourseEditor.isPresenting)
             }

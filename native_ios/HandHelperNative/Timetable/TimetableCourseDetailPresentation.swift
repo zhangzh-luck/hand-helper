@@ -19,6 +19,7 @@ struct TimetableDetailRoute: Identifiable {
     let editableManualCourse: TimetableManualCourseIdentity?
     var source: TimetableDetailSource? = nil
     var sourceStyle: TimetableDetailSourceStyle? = nil
+    var usesFullScreen = false
 }
 
 struct TimetableDetailSourceStyle {
@@ -158,6 +159,7 @@ final class TimetableCourseDetailCoordinator: ObservableObject {
     private var sourceViews: [TimetableDetailContext: WeakTimetableSource] = [:]
 
     var isPresenting: Bool { route != nil }
+    var isOverlayPresenting: Bool { route != nil && route?.usesFullScreen == false }
 
     func setRootView(_ view: UIView) { rootView = view }
     func setSourceView(_ view: UIView, context: TimetableDetailContext) {
@@ -198,11 +200,12 @@ final class TimetableCourseDetailCoordinator: ObservableObject {
     func open(course: CourseSession, context: TimetableDetailContext, color: Color,
               editableManualCourse: TimetableManualCourseIdentity? = nil,
               source: TimetableDetailSource? = nil,
-              sourceStyle: TimetableDetailSourceStyle? = nil) -> Bool {
+              sourceStyle: TimetableDetailSourceStyle? = nil,
+              usesFullScreen: Bool = false) -> Bool {
         guard phase == .idle, !pagerBusy, readyAction == nil else { return false }
         route = TimetableDetailRoute(course: course, context: context, courseColor: color,
                                      editableManualCourse: editableManualCourse, source: source,
-                                     sourceStyle: sourceStyle)
+                                     sourceStyle: sourceStyle, usesFullScreen: usesFullScreen)
         phase = .opening
         return true
     }

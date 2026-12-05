@@ -5,6 +5,51 @@ import Combine
 @testable import HandHelperNative
 
 final class TimetableDetailPresentationTests: XCTestCase {
+    func testZoomIdentityIncludesWeekPlacementAndSnapshot() {
+        let base = TimetableDetailContext(authenticationRevision: 3, termID: 8, week: 2,
+            snapshotRevision: 5, courseID: 11, placementIndex: 0)
+        let nextWeek = TimetableDetailContext(authenticationRevision: 3, termID: 8, week: 3,
+            snapshotRevision: 5, courseID: 11, placementIndex: 0)
+        let anotherPlacement = TimetableDetailContext(authenticationRevision: 3, termID: 8, week: 2,
+            snapshotRevision: 5, courseID: 11, placementIndex: 1)
+        let refreshed = TimetableDetailContext(authenticationRevision: 3, termID: 8, week: 2,
+            snapshotRevision: 6, courseID: 11, placementIndex: 0)
+        let otherAccount = TimetableDetailContext(authenticationRevision: 4, termID: 8, week: 2,
+            snapshotRevision: 5, courseID: 11, placementIndex: 0)
+        XCTAssertEqual(Set([base, nextWeek, anotherPlacement, refreshed, otherAccount]).count, 5)
+    }
+
+    @MainActor
+    func testFullScreenRouteDoesNotActivateOverlayAndActionWaitsForDismissal() throws {
+        let detail = TimetableCourseDetailCoordinator()
+        let identity = TimetableManualCourseIdentity(owner: "user:alice", ruleID: -7)
+        XCTAssertTrue(detail.open(course: course(), context: context, color: .blue,
+                                  editableManualCourse: identity, usesFullScreen: true))
+        let id = try XCTUnwrap(detail.route?.id)
+        XCTAssertTrue(detail.isPresenting)
+        XCTAssertFalse(detail.isOverlayPresenting)
+        XCTAssertFalse(detail.open(course: course(), context: context, color: .blue, usesFullScreen: true))
+        detail.markOpen(id: id)
+        XCTAssertTrue(detail.beginAction(.edit, id: id))
+        XCTAssertNil(detail.readyAction)
+        detail.finish(id: id)
+        XCTAssertEqual(detail.takeReadyAction()?.action, .edit)
+    }
+
+    @MainActor
+    func testInvalidatedFullScreenRouteCannotDispatchPendingAction() throws {
+        let detail = TimetableCourseDetailCoordinator()
+        let identity = TimetableManualCourseIdentity(owner: "user:alice", ruleID: -7)
+        XCTAssertTrue(detail.open(course: course(), context: context, color: .blue,
+                                  editableManualCourse: identity, usesFullScreen: true))
+        let id = try XCTUnwrap(detail.route?.id)
+        XCTAssertTrue(detail.beginAction(.delete, id: id))
+        detail.invalidate(termID: context.termID, snapshotRevision: context.snapshotRevision + 1,
+                          authenticationRevision: context.authenticationRevision)
+        detail.finish(id: id)
+        XCTAssertNil(detail.route)
+        XCTAssertNil(detail.takeReadyAction())
+    }
     func testOpeningStartsOnlyOnceForCurrentActiveRoute() {
         XCTAssertTrue(TimetableDetailMotion.mayStartOpening(routeMatches: true, phase: .opening,
                                                             alreadyStarted: false, closing: false))

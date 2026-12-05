@@ -85,7 +85,7 @@ struct TimetableCourseDetailOverlay: View {
                 TimetableDetailRootAnchor(detail: detail)
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .allowsHitTesting(false)
-                if let route = detail.route {
+                if let route = detail.route, !route.usesFullScreen {
                     TimetableDetailSurface(detail: detail, confirmation: confirmation, route: route,
                                            bounds: CGRect(origin: .zero, size: geometry.size),
                                            safeArea: detail.windowSafeArea,
@@ -95,7 +95,7 @@ struct TimetableCourseDetailOverlay: View {
             }
         }
         .ignoresSafeArea()
-        .allowsHitTesting(detail.isPresenting)
+        .allowsHitTesting(detail.isOverlayPresenting)
         .alert("无法操作课程", isPresented: Binding(
             get: { detail.deletionError != nil },
             set: { if !$0 { detail.dismissDeletionError() } }

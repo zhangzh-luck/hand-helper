@@ -194,12 +194,13 @@ struct TimetableView: View {
                                                     detail.setPagerBusy(busy)
                                                 }) { projection in
                                 TimetableWeekPage(emptyCellSelection: emptyCellSelection,
+                                                  detail: detail,
                                                   projection: projection,
                                                   periodCount: model.periods.count,
                                                   dynamicScale: gridScale,
                                                   bottomPadding: viewport.safeAreaInsets.bottom + 12,
                                                   header: { dateHeader($0, metrics: $1) },
-                                                   grid: { courseGrid($0, metrics: $1, selectedCell: $2) },
+                                                   grid: { courseGrid($0, metrics: $1, selectedCell: $2, namespace: $3) },
                                                   showUnplaced: { courses in
                                                       unplacedCourses = courses
                                                       showingUnplaced = true
@@ -324,6 +325,7 @@ struct TimetableView: View {
                                  authenticationRevision: state.authenticationRevision)
             }
             .onChange(of: model.selectedWeek) { _, _ in
+                if detail.route?.usesFullScreen == true { detail.clear() }
                 emptyCellSelection.clear(reason: "week_changed")
                 emptyCellSelection.dismissRoute(reason: "week_changed")
                 manualCourseEditor.clear()
@@ -441,7 +443,7 @@ struct TimetableView: View {
 
     private func courseGrid(_ projection: WeeklyTimetableProjection,
                             metrics: TimetableGridMetrics,
-                            selectedCell: TimetableEmptyCellSelection?) -> some View {
+                            selectedCell: TimetableEmptyCellSelection?, namespace: Namespace.ID) -> some View {
         ZStack(alignment: .topLeading) {
             ForEach(0..<model.periods.count, id: \.self) { row in
                 Rectangle()
@@ -505,7 +507,7 @@ struct TimetableView: View {
                                                       courseID: placement.course.id, placementIndex: index)
                     courseButton(placement.course, rowSpan: placement.rowSpan,
                                  width: metrics.frame(for: placement).width - 4,
-                                   height: metrics.frame(for: placement).height - 4, context: context)
+                                   height: metrics.frame(for: placement).height - 4, context: context, namespace: namespace)
                         .offset(x: metrics.frame(for: placement).minX + 2,
                                 y: metrics.frame(for: placement).minY + 2)
                 }
@@ -654,7 +656,7 @@ struct TimetableView: View {
 
     private func courseButton(_ course: CourseSession, rowSpan: Int,
                               width: CGFloat, height: CGFloat,
-                              context: TimetableDetailContext) -> some View {
+                              context: TimetableDetailContext, namespace: Namespace.ID) -> some View {
         return Button {
             guard state.selectedTab == .timetable, state.canAccessPrivateData,
                    model.selectedWeek == context.week, model.selectedTermID == context.termID,
@@ -662,14 +664,15 @@ struct TimetableView: View {
                    (try? state.requireCurrentAccount(revision: context.authenticationRevision)) != nil else { return }
             TimetableMotionDiagnostics.event("course tapped")
             TimetableMotionDiagnostics.event("geometry begin")
-            let source = detail.sourceGeometry(for: context)
+            let source: TimetableDetailSource? = nil
             TimetableMotionDiagnostics.event("geometry end")
             TimetableMotionDiagnostics.event("route begin")
             let didOpen = detail.open(course: course, context: context, color: courseColor(course.name),
                            editableManualCourse: model.editableManualCourse(for: course, context: context),
                            source: source,
                            sourceStyle: TimetableDetailSourceStyle(rowSpan: rowSpan,
-                               showsWallpaper: showsWallpaper, increasedContrast: contrast == .increased))
+                                showsWallpaper: showsWallpaper, increasedContrast: contrast == .increased),
+                           usesFullScreen: true)
             TimetableMotionDiagnostics.event("route end")
             if didOpen {
                 AppHaptics.trigger(.detailOpened)
@@ -687,6 +690,7 @@ struct TimetableView: View {
         .buttonStyle(.plain)
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 8))
+        .modifier(TimetableZoomSource(context: context, namespace: namespace))
         .background(TimetableDetailSourceAnchor(detail: detail, context: context))
         .modifier(TimetableSourceVisibility(detail: detail, context: context))
         .accessibilityLabel("\(course.name)，\(course.date)，\(course.room ?? "教室未提供")，\(course.teacher ?? "教师未提供")")
