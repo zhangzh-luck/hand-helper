@@ -1,6 +1,10 @@
 import SwiftUI
 import UIKit
 
+enum TimetableDetailPresentationPolicy {
+    static func usesFullScreen(for idiom: UIUserInterfaceIdiom) -> Bool { idiom != .pad }
+}
+
 /// Identifies the verified snapshot from which a course detail was opened.
 struct TimetableDetailContext: Hashable {
     let authenticationRevision: Int

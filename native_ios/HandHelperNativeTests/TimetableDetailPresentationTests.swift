@@ -5,6 +5,29 @@ import Combine
 @testable import HandHelperNative
 
 final class TimetableDetailPresentationTests: XCTestCase {
+    func testPresentationUsesOverlayOnPadAndFullScreenOnPhone() {
+        XCTAssertFalse(TimetableDetailPresentationPolicy.usesFullScreen(for: .pad))
+        XCTAssertTrue(TimetableDetailPresentationPolicy.usesFullScreen(for: .phone))
+    }
+
+    func testFullScreenDatePreservesCrossYearAndInvalidInput() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-05T00:00:00Z"))
+        XCTAssertEqual(TimetableFullScreenDetailDisplay.date("2026-12-02", now: now, timeZone: zone), "12月2日 · 星期三")
+        XCTAssertEqual(TimetableFullScreenDetailDisplay.date("2025-12-02", now: now, timeZone: zone), "2025年12月2日 · 星期二")
+        XCTAssertEqual(TimetableFullScreenDetailDisplay.date("未知日期", now: now, timeZone: zone), "未知日期")
+    }
+
+    func testFullScreenTeacherFormattingKeepsStructureAndRawFallback() {
+        var item = course(teacher: "教师甲、教师乙")
+        item.teacherDetails = [CourseTeacher(name: "教师甲", title: "讲师", raw: "教师甲(讲师)"),
+                               CourseTeacher(name: nil, title: nil, raw: "教师乙（职称未知）")]
+        XCTAssertEqual(TimetableFullScreenDetailDisplay.teachers(item), [
+            .init(name: "教师甲", title: "讲师"), .init(name: "教师乙（职称未知）", title: nil)
+        ])
+        item.teacherDetails = nil
+        XCTAssertEqual(TimetableFullScreenDetailDisplay.teachers(item), [.init(name: "教师甲、教师乙", title: nil)])
+    }
     func testZoomIdentityIncludesWeekPlacementAndSnapshot() {
         let base = TimetableDetailContext(authenticationRevision: 3, termID: 8, week: 2,
             snapshotRevision: 5, courseID: 11, placementIndex: 0)

@@ -111,18 +111,8 @@ struct TimetableWeekPage<Header: View, Grid: View>: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(route.course.name).font(.title.bold()).fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("课程信息").font(.headline)
-                        ForEach(TimetableDetailInformation.rows(for: route.course)) { row in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(row.label).font(.caption).foregroundStyle(.secondary)
-                                Text(row.value).font(.body).fixedSize(horizontal: false, vertical: true)
-                            }.accessibilityElement(children: .combine)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                    courseOverview(route)
+                    teachingInformation(route.course)
                     if route.editableManualCourse != nil {
                         HStack {
                             Button("编辑") { beginAction(.edit, route: route) }.buttonStyle(.bordered)
@@ -150,8 +140,112 @@ struct TimetableWeekPage<Header: View, Grid: View>: View {
         .onAppear { detail.markOpen(id: route.id) }
     }
 
+    private func courseOverview(_ route: TimetableDetailRoute) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2).fill(route.courseColor)
+                    .frame(width: 4, height: 25).accessibilityHidden(true)
+                Text(route.course.name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(TimetableFullScreenDetailDisplay.date(route.course.date))
+                .font(.subheadline).foregroundStyle(.secondary)
+            Text(TimetableCourseDetailText.time(route.course))
+                .font(.title2.weight(.semibold)).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func teachingInformation(_ course: CourseSession) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("教学信息").font(.headline)
+            teachingRow("教室", symbol: "mappin.and.ellipse") {
+                Text(TimetableCourseDetailText.nonempty(course.room))
+            }
+            Divider()
+            teachingRow("任课教师", symbol: "person.crop.circle") {
+                let teachers = TimetableFullScreenDetailDisplay.teachers(course)
+                ForEach(Array(teachers.enumerated()), id: \.offset) { _, teacher in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(teacher.name)
+                        if let title = teacher.title { Text(title).font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
+                if course.teacherDetails?.isEmpty == false,
+                   let raw = course.teacher?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !raw.isEmpty, !(teachers.count == 1 && teachers[0].name == raw && teachers[0].title == nil) {
+                    Text("教师原文：\(raw)").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            if let weeks = course.weekExpression, !weeks.isEmpty {
+                Divider()
+                teachingRow("教学周", symbol: "calendar") { Text(weeks) }
+            }
+            if let first = course.startPeriod, let last = course.endPeriod {
+                Divider()
+                teachingRow("节次", symbol: "number") { Text("第 \(first)–\(last) 节") }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func teachingRow<Content: View>(_ title: String, symbol: String,
+                                            @ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) { content() }
+                    .font(.body).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }.accessibilityElement(children: .combine)
+    }
+
     private func beginAction(_ action: TimetableManualCourseAction, route: TimetableDetailRoute) {
         guard detail.beginAction(action, id: route.id) else { return }
         presentedRoute = nil
+    }
+}
+
+enum TimetableFullScreenDetailDisplay {
+    struct Teacher: Equatable {
+        let name: String
+        let title: String?
+    }
+
+    static func teachers(_ course: CourseSession) -> [Teacher] {
+        guard let details = course.teacherDetails, !details.isEmpty else {
+            return [Teacher(name: TimetableCourseDetailText.nonempty(course.teacher), title: nil)]
+        }
+        let teachers = details.compactMap { item -> Teacher? in
+            let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = item.raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayName = (name?.isEmpty == false ? name : nil) ?? raw
+            guard !displayName.isEmpty else { return nil }
+            let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Teacher(name: displayName, title: name?.isEmpty == false && title?.isEmpty == false ? title : nil)
+        }
+        return teachers.isEmpty ? [Teacher(name: TimetableCourseDetailText.nonempty(course.teacher), title: nil)] : teachers
+    }
+
+    static func date(_ value: String, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let parser = DateFormatter()
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = timeZone
+        parser.dateFormat = "yyyy-MM-dd"
+        parser.isLenient = false
+        guard let parsed = parser.date(from: value), parser.string(from: parsed) == value else { return value }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = timeZone
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = calendar.component(.year, from: parsed) == calendar.component(.year, from: now)
+            ? "M月d日 · EEEE" : "yyyy年M月d日 · EEEE"
+        return formatter.string(from: parsed)
     }
 }

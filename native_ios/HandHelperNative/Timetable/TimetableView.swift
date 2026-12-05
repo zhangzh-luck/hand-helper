@@ -664,7 +664,8 @@ struct TimetableView: View {
                    (try? state.requireCurrentAccount(revision: context.authenticationRevision)) != nil else { return }
             TimetableMotionDiagnostics.event("course tapped")
             TimetableMotionDiagnostics.event("geometry begin")
-            let source: TimetableDetailSource? = nil
+            let usesFullScreen = TimetableDetailPresentationPolicy.usesFullScreen(for: UIDevice.current.userInterfaceIdiom)
+            let source = usesFullScreen ? nil : detail.sourceGeometry(for: context)
             TimetableMotionDiagnostics.event("geometry end")
             TimetableMotionDiagnostics.event("route begin")
             let didOpen = detail.open(course: course, context: context, color: courseColor(course.name),
@@ -672,7 +673,7 @@ struct TimetableView: View {
                            source: source,
                            sourceStyle: TimetableDetailSourceStyle(rowSpan: rowSpan,
                                 showsWallpaper: showsWallpaper, increasedContrast: contrast == .increased),
-                           usesFullScreen: true)
+                           usesFullScreen: usesFullScreen)
             TimetableMotionDiagnostics.event("route end")
             if didOpen {
                 AppHaptics.trigger(.detailOpened)
