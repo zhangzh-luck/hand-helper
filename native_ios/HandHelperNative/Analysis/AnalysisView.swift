@@ -242,7 +242,6 @@ struct AnalysisView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 16, weight: .semibold))
                             .frame(width: 36, height: 36)
-                            .modifier(GradeBackButtonSurface())
                     }
                     .accessibilityLabel("返回")
                 }
@@ -510,16 +509,6 @@ struct AnalysisView: View {
         }
     }
 
-}
-
-private struct GradeBackButtonSurface: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Circle())
-        } else {
-            content.background(.regularMaterial, in: Circle())
-        }
-    }
 }
 
 @MainActor

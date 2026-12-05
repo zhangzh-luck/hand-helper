@@ -111,6 +111,7 @@ struct GradeExpandedContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var availableWidth: CGFloat = 0
     @State private var archiveExpanded = false
+    @State private var scoreInfoVisible = false
 
     private var history: [GradeRecord] { GradeHistory.records(for: grade, snapshot: snapshot) }
     private var term: String? {
@@ -119,13 +120,13 @@ struct GradeExpandedContent: View {
     private var twoColumns: Bool { GradeDetailDisplay.useTwoColumns(width: availableWidth, accessibilitySize: dynamicTypeSize.isAccessibilitySize) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             overview
             if twoColumns {
                 HStack(alignment: .top, spacing: 16) {
-                    VStack(spacing: 16) { scores; historySection }
+                    VStack(spacing: 12) { scores; historySection }
                         .frame(maxWidth: .infinity, alignment: .top)
-                    VStack(spacing: 16) { teachingSection; archive }
+                    VStack(spacing: 12) { teachingSection; archive }
                         .frame(maxWidth: .infinity, alignment: .top)
                 }
             } else {
@@ -145,9 +146,29 @@ struct GradeExpandedContent: View {
         section {
             Text(grade.courseName).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
             if let term { Text(GradeDetailDisplay.term(term)).font(.subheadline).foregroundStyle(.secondary) }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 24) { overviewMetrics }
-                VStack(alignment: .leading, spacing: 12) { overviewMetrics }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    accessibleMetric("总评", displayScore(grade.score))
+                    accessibleMetric("学分", grade.credits.map { String($0) } ?? "未提供")
+                    accessibleMetric("绩点", grade.gradePoint.map { String($0) } ?? "未提供")
+                }
+            } else {
+                VStack(spacing: 4) {
+                    HStack(spacing: 0) {
+                        metricLabel("总评")
+                        metricLabel("学分")
+                        metricLabel("绩点")
+                    }.accessibilityHidden(true)
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
+                        Text(displayScore(grade.score)).font(.largeTitle.bold()).frame(maxWidth: .infinity)
+                            .accessibilityLabel("总评 \(displayScore(grade.score))")
+                        Text(grade.credits.map { String($0) } ?? "未提供").font(.headline).frame(maxWidth: .infinity)
+                            .accessibilityLabel("学分 \(grade.credits.map { String($0) } ?? "未提供")")
+                        Text(grade.gradePoint.map { String($0) } ?? "未提供").font(.headline).frame(maxWidth: .infinity)
+                            .accessibilityLabel("绩点 \(grade.gradePoint.map { String($0) } ?? "未提供")")
+                    }
+                }
+                .multilineTextAlignment(.center)
             }
             let details = [grade.examType, grade.courseType].compactMap { value -> String? in
                 guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -157,18 +178,13 @@ struct GradeExpandedContent: View {
         }
     }
 
-    @ViewBuilder private var overviewMetrics: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("总评").font(.caption).foregroundStyle(.secondary)
-            Text(displayScore(grade.score)).font(.largeTitle.bold())
-        }
-        metric("学分", grade.credits.map { String($0) } ?? "未提供")
-        metric("绩点", grade.gradePoint.map { String($0) } ?? "未提供")
+    private func metricLabel(_ title: String) -> some View {
+        Text(title).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
     }
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline)
+    private func accessibleMetric(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).foregroundStyle(.secondary)
+            Text(value).fontWeight(.semibold)
         }.accessibilityElement(children: .combine)
     }
     private var scoreItems: [(String, String)] {
@@ -181,12 +197,20 @@ struct GradeExpandedContent: View {
     @ViewBuilder private var scores: some View {
         if !scoreItems.isEmpty {
             section {
-                Text("成绩构成").font(.headline)
-                Text("进度表示百分制成绩，不代表成绩权重。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Text("成绩构成").font(.headline)
+                    Spacer()
+                    Button { scoreInfoVisible = true } label: { Image(systemName: "info.circle") }
+                        .accessibilityLabel("成绩构成说明")
+                        .popover(isPresented: $scoreInfoVisible) {
+                            Text("进度表示百分制成绩，不代表成绩权重。")
+                                .font(.footnote).padding()
+                                .presentationCompactAdaptation(.popover)
+                        }
+                }
                 ForEach(scoreItems.indices, id: \.self) { index in
                     let item = scoreItems[index]
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(item.0); Spacer(minLength: 8); Text(item.1) }
                             .font(.subheadline)
                         if let value = GradeDetailDisplay.percentScore(item.1) {
@@ -274,15 +298,33 @@ struct GradeExpandedContent: View {
     @ViewBuilder private func association(_ item: GradeAssociation) -> some View {
         switch item.status {
         case "candidate", "verified":
-            Text(item.status == "candidate" ? "根据历史课表匹配，仅供参考" : "已验证教学关联")
-                .font(.footnote).foregroundStyle(.secondary)
             if let teachingTerm = item.teachingTerm, teachingTerm != term {
                 LabeledContent("候选教学学期", value: GradeDetailDisplay.term(teachingTerm))
             }
             ForEach(Array(item.candidates.enumerated()), id: \.offset) { _, candidate in
-                let teachers = GradeDetailDisplay.teachers(candidate.rules)
-                if !teachers.isEmpty { LabeledContent("任课教师", value: teachers.joined(separator: "、")) }
-                if let label = candidate.classLabel { LabeledContent("教学班", value: label) }
+                let teachers = GradeDetailDisplay.teacherPresentations(candidate.rules)
+                if !teachers.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(teachers.enumerated()), id: \.offset) { _, teacher in
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(teacher.name).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                    if let title = teacher.title {
+                                        Text(title).font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }.fixedSize(horizontal: false, vertical: true)
+                            }.accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                if let label = candidate.classLabel {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("教学班").font(.caption).foregroundStyle(.secondary)
+                        Text(label).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if !candidate.rules.isEmpty {
                     DisclosureGroup("查看教学安排（\(candidate.rules.count)）") {
                         ForEach(candidate.rules) { rule in
@@ -299,6 +341,8 @@ struct GradeExpandedContent: View {
                 }
                 ForEach(candidate.notes) { note in Text(note.rawText).font(.subheadline) }
             }
+            Text(item.status == "candidate" ? "根据历史课表匹配，仅供参考" : "已验证教学关联")
+                .font(.footnote).foregroundStyle(.secondary)
         case "ambiguous": Text("存在多个可能的教学安排，暂无法确认。")
         case "unmatched": Text("未找到对应教学安排。")
         case "unavailable": Text("暂无可用历史课表关联信息。")
@@ -306,7 +350,7 @@ struct GradeExpandedContent: View {
         }
     }
     private func section<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) { content() }
+        VStack(alignment: .leading, spacing: 10) { content() }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -328,6 +372,28 @@ enum GradeDetailDisplay {
         guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil,
               let number = Double(trimmed), number.isFinite, (0...100).contains(number) else { return nil }
         return number
+    }
+    struct TeacherPresentation: Equatable {
+        let name: String
+        let title: String?
+    }
+    static func teacherPresentations(_ rules: [GradeAssociationRule]) -> [TeacherPresentation] {
+        var seen = Set<String>()
+        return rules.flatMap { rule -> [(String, TeacherPresentation)] in
+            if let details = rule.teacherDetails, !details.isEmpty {
+                return details.compactMap { detail in
+                    let raw = detail.raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let name = detail.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let title = detail.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let displayName = (name?.isEmpty == false ? name : nil) ?? raw
+                    guard !displayName.isEmpty else { return nil }
+                    let displayTitle = name?.isEmpty == false && title?.isEmpty == false ? title : nil
+                    return (raw.isEmpty ? displayName : raw, TeacherPresentation(name: displayName, title: displayTitle))
+                }
+            }
+            guard let raw = rule.teacherRaw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return [] }
+            return [(raw, TeacherPresentation(name: raw, title: nil))]
+        }.filter { seen.insert($0.0).inserted }.map { $0.1 }
     }
     static func teachers(_ rules: [GradeAssociationRule]) -> [String] {
         var seen = Set<String>()

@@ -24,6 +24,17 @@ final class GradeCourseDetailTests: XCTestCase {
         let json = #"[{"rule_id":1,"teacher_raw":"教师甲(讲师),教师乙(教授)","teacher_details":[{"name":"教师甲","title":"讲师","raw":"教师甲(讲师)"},{"name":"教师乙","title":"教授","raw":"教师乙(教授)"}],"classroom":null,"weekday":1,"start_period":1,"end_period":2,"week_expression":null,"class_label":null},{"rule_id":2,"teacher_raw":"教师甲(讲师)","teacher_details":[{"name":"教师甲","title":"讲师","raw":"教师甲(讲师)"}],"classroom":null,"weekday":2,"start_period":3,"end_period":4,"week_expression":null,"class_label":null}]"#
         let rules = try JSONDecoder().decode([GradeAssociationRule].self, from: Data(json.utf8))
         XCTAssertEqual(GradeDetailDisplay.teachers(rules), ["教师甲(讲师)", "教师乙(教授)"])
+        XCTAssertEqual(GradeDetailDisplay.teacherPresentations(rules), [
+            .init(name: "教师甲", title: "讲师"), .init(name: "教师乙", title: "教授")
+        ])
+    }
+
+    func testTeacherPresentationPreservesUnstructuredText() throws {
+        let json = #"[{"rule_id":1,"teacher_raw":"教师甲、教师乙（职称未确认）","teacher_details":null,"classroom":null,"weekday":1,"start_period":1,"end_period":2,"week_expression":null,"class_label":null},{"rule_id":2,"teacher_raw":"教师甲、教师乙（职称未确认）","teacher_details":null,"classroom":null,"weekday":2,"start_period":1,"end_period":2,"week_expression":null,"class_label":null}]"#
+        let rules = try JSONDecoder().decode([GradeAssociationRule].self, from: Data(json.utf8))
+        XCTAssertEqual(GradeDetailDisplay.teacherPresentations(rules), [
+            .init(name: "教师甲、教师乙（职称未确认）", title: nil)
+        ])
     }
 
     func testAssociationStatesAndUnknownStatusDecode() throws {
