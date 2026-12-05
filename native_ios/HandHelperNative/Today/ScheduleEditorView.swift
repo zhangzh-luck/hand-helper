@@ -226,9 +226,9 @@ struct ScheduleEditorView: View {
                         .environment(\.locale, Locale(identifier: "zh_CN"))
                     DatePicker("开始时间", selection: $time, displayedComponents: .hourAndMinute)
                     Toggle("设置结束时间", isOn: $hasEndTime)
-                    if hasEndTime {
-                        DatePicker("结束时间", selection: $endTime, displayedComponents: .hourAndMinute)
-                    }
+                    DatePicker("结束时间", selection: $endTime, displayedComponents: .hourAndMinute)
+                        .disabled(!hasEndTime)
+                        .accessibilityHint(hasEndTime ? "" : "请先开启设置结束时间")
                 } footer: {
                     Text("只能添加今天及以后的安排；结束时间须晚于同一天的开始时间。未设置结束时间的安排仍按开始时间排序。")
                 }

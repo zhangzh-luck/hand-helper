@@ -285,6 +285,11 @@ struct TodayView: View {
         UIDevice.current.userInterfaceIdiom == .pad && entryContentWidth >= 700 && dynamicTypeSize < .xxxLarge ? 2 : 1
     }
 
+    // Give the system button's press effect room inside the scroll viewport.
+    private var scheduleButtonOverflow: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .phone ? 8 : 0
+    }
+
     var body: some View {
         NavigationStack {
             page
@@ -378,6 +383,7 @@ struct TodayView: View {
                     }
                     // Reserve the measured hero height inside the scrollable content.
                     // The schedule header retains its own existing 18pt top padding.
+                    .padding(.horizontal, scheduleButtonOverflow)
                     .padding(.top, heroHeight ?? 0)
                     .padding(.bottom, 16)
                 }
@@ -388,9 +394,10 @@ struct TodayView: View {
                 .onGeometryChange(for: CGFloat.self) { proxy in
                     proxy.size.width
                 } action: { width in
-                    entryContentWidth = width
+                    entryContentWidth = max(0, width - 2 * scheduleButtonOverflow)
                 }
                 .scrollIndicators(.hidden)
+                .padding(.horizontal, -scheduleButtonOverflow)
 
                 hero
                     // A card-sized hit target prevents taps passing through transparent
@@ -713,7 +720,11 @@ struct TodayView: View {
                 button.buttonStyle(.borderedProminent)
             }
         }
+        // Include the pressed glass extent in the transition source without
+        // changing the button's layout position or its hit target.
+        .padding(.horizontal, scheduleButtonOverflow)
         .modifier(ScheduleZoomSource(namespace: scheduleZoomNamespace))
+        .padding(.horizontal, -scheduleButtonOverflow)
     }
 
     private func presentScheduleEditor(schedule: CustomSchedule?, revision: Int) {
