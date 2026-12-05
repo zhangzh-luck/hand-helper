@@ -107,66 +107,148 @@ struct GradeExpandedContent: View {
     let snapshot: AnalysisSnapshot?
     let phase: GradeAssociationStore.Phase
     let retry: () -> Void
-    private var history: [GradeRecord] {
-        GradeHistory.records(for: grade, snapshot: snapshot)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var availableWidth: CGFloat = 0
+    @State private var archiveExpanded = false
+
+    private var history: [GradeRecord] { GradeHistory.records(for: grade, snapshot: snapshot) }
+    private var term: String? {
+        snapshot?.terms.first(where: { $0.id == grade.termID })?.sourceTermID ?? grade.originalTerm
     }
+    private var twoColumns: Bool { GradeDetailDisplay.useTwoColumns(width: availableWidth, accessibilitySize: dynamicTypeSize.isAccessibilitySize) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(grade.courseName).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
-                Text(displayScore(grade.score)).font(.largeTitle.bold())
-                ViewThatFits(in: .horizontal) {
-                    HStack { metrics }
-                    VStack(alignment: .leading) { metrics }
+        VStack(alignment: .leading, spacing: 16) {
+            overview
+            if twoColumns {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(spacing: 16) { scores; historySection }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                    VStack(spacing: 16) { teachingSection; archive }
+                        .frame(maxWidth: .infinity, alignment: .top)
                 }
-                .font(.subheadline).foregroundStyle(.secondary)
-                if let value = grade.examType, !value.isEmpty { Text(value).font(.subheadline) }
-                if let term = grade.originalTerm ?? snapshot?.terms.first(where: { $0.id == grade.termID })?.displayName {
-                    Text("成绩相关学期：\(term)").font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            if !scoreItems.isEmpty {
-                section("成绩构成") { ForEach(scoreItems.indices, id: \.self) { index in LabeledContent(scoreItems[index].0, value: scoreItems[index].1) } }
-            }
-            section("教学信息") { teaching }
-            if history.count > 1 {
-                section("历次成绩") {
-                    Text("仅显示已加载学期的同课程编号记录，不代表完整修读历史。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    if let delta = GradeHistory.numericChange(history) {
-                        Text("已加载记录首末成绩变化：\(delta)").font(.subheadline)
-                    }
-                    ForEach(history) { item in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("\(displayScore(item.score))\(item.id == grade.id ? " · 当前记录" : "")").font(.headline)
-                            Text([item.originalTerm ?? snapshot?.terms.first(where: { $0.id == item.termID })?.displayName,
-                                  item.retakeTerm, item.examType].compactMap { $0 }.joined(separator: " · "))
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-            if !archiveItems.isEmpty {
-                section("课程档案") { ForEach(archiveItems.indices, id: \.self) { index in LabeledContent(archiveItems[index].0, value: archiveItems[index].1) } }
+            } else {
+                scores
+                teachingSection
+                historySection
+                archive
             }
         }
         .padding(20)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if availableWidth != width { availableWidth = width }
+        }
     }
 
+    private var overview: some View {
+        section {
+            Text(grade.courseName).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+            if let term { Text(GradeDetailDisplay.term(term)).font(.subheadline).foregroundStyle(.secondary) }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 24) { overviewMetrics }
+                VStack(alignment: .leading, spacing: 12) { overviewMetrics }
+            }
+            let details = [grade.examType, grade.courseType].compactMap { value -> String? in
+                guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return value
+            }
+            if !details.isEmpty { Text(details.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+
+    @ViewBuilder private var overviewMetrics: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("总评").font(.caption).foregroundStyle(.secondary)
+            Text(displayScore(grade.score)).font(.largeTitle.bold())
+        }
+        metric("学分", grade.credits.map { String($0) } ?? "未提供")
+        metric("绩点", grade.gradePoint.map { String($0) } ?? "未提供")
+    }
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline)
+        }.accessibilityElement(children: .combine)
+    }
     private var scoreItems: [(String, String)] {
-        [("技能成绩", grade.skillScore), ("平时成绩", grade.usualScore), ("期中成绩", grade.midtermScore),
-         ("期末成绩", grade.finalExamScore), ("总评成绩", grade.score)].compactMap { key, value in
-            guard let value, !value.isEmpty else { return nil }; return (key, value)
+        [("技能成绩", grade.skillScore), ("平时成绩", grade.usualScore),
+         ("期中成绩", grade.midtermScore), ("期末成绩", grade.finalExamScore)].compactMap { key, value in
+            guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return (key, value)
+        }
+    }
+    @ViewBuilder private var scores: some View {
+        if !scoreItems.isEmpty {
+            section {
+                Text("成绩构成").font(.headline)
+                Text("进度表示百分制成绩，不代表成绩权重。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(scoreItems.indices, id: \.self) { index in
+                    let item = scoreItems[index]
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack { Text(item.0); Spacer(minLength: 8); Text(item.1) }
+                            .font(.subheadline)
+                        if let value = GradeDetailDisplay.percentScore(item.1) {
+                            ProgressView(value: value, total: 100).tint(.accentColor)
+                                .accessibilityHidden(true)
+                        }
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+    @ViewBuilder private var historySection: some View {
+        if history.count > 1 {
+            section {
+                Text("历次成绩").font(.headline)
+                Text("仅显示已加载学期的同课程编号记录，不代表完整修读历史。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let delta = GradeHistory.numericChange(history) {
+                    Text("已加载记录首末成绩变化：\(delta)").font(.subheadline)
+                }
+                ForEach(Array(history.enumerated()), id: \.element.id) { index, item in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 4) {
+                            Circle().frame(width: 7, height: 7)
+                            if index < history.count - 1 { Rectangle().frame(width: 1, height: 28) }
+                        }
+                        .foregroundStyle(.secondary.opacity(0.6))
+                        .padding(.top, 6)
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(displayScore(item.score))\(item.id == grade.id && item.termID == grade.termID ? " · 当前记录" : "")").font(.headline)
+                            Text([item.originalTerm ?? snapshot?.terms.first(where: { $0.id == item.termID })?.displayName,
+                                  item.retakeTerm, item.examType].compactMap { $0 }.map(GradeDetailDisplay.term).joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }.accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+    private var teachingSection: some View { section { Text("教学信息").font(.headline); teaching } }
+    @ViewBuilder private var archive: some View {
+        if !archiveItems.isEmpty {
+            section {
+                Button {
+                    if reduceMotion { archiveExpanded.toggle() }
+                    else { withAnimation(.easeInOut(duration: 0.2)) { archiveExpanded.toggle() } }
+                } label: {
+                    HStack { Text("课程档案").font(.headline); Spacer(); Image(systemName: archiveExpanded ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold)) }
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityValue(archiveExpanded ? "已展开" : "已折叠")
+                if archiveExpanded {
+                    ForEach(archiveItems.indices, id: \.self) { index in
+                        LabeledContent(archiveItems[index].0, value: archiveItems[index].1)
+                    }
+                }
+            }
         }
     }
     private func displayScore(_ score: String?) -> String {
         guard let score, !score.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "未公布" }
         return score
-    }
-    @ViewBuilder private var metrics: some View {
-        Text("学分 \(grade.credits.map { String($0) } ?? "未提供")")
-        Text("绩点 \(grade.gradePoint.map { String($0) } ?? "未提供")")
     }
     private var archiveItems: [(String, String)] {
         [("课程编号", grade.courseCode.isEmpty ? nil : grade.courseCode), ("课程性质", grade.courseType),
@@ -176,7 +258,6 @@ struct GradeExpandedContent: View {
             guard let value, !value.isEmpty else { return nil }; return (key, value)
         }
     }
-
     @ViewBuilder private var teaching: some View {
         switch phase {
         case .idle, .loading: ProgressView("正在读取教学信息")
@@ -190,17 +271,20 @@ struct GradeExpandedContent: View {
             } else { Text("未获取到此成绩的教学关联，请刷新后重试。"); Button("重试", action: retry) }
         }
     }
-
     @ViewBuilder private func association(_ item: GradeAssociation) -> some View {
         switch item.status {
         case "candidate", "verified":
             Text(item.status == "candidate" ? "根据历史课表匹配，仅供参考" : "已验证教学关联")
                 .font(.footnote).foregroundStyle(.secondary)
-            if let term = item.teachingTerm { LabeledContent("候选教学学期", value: term) }
+            if let teachingTerm = item.teachingTerm, teachingTerm != term {
+                LabeledContent("候选教学学期", value: GradeDetailDisplay.term(teachingTerm))
+            }
             ForEach(Array(item.candidates.enumerated()), id: \.offset) { _, candidate in
+                let teachers = GradeDetailDisplay.teachers(candidate.rules)
+                if !teachers.isEmpty { LabeledContent("任课教师", value: teachers.joined(separator: "、")) }
                 if let label = candidate.classLabel { LabeledContent("教学班", value: label) }
                 if !candidate.rules.isEmpty {
-                    DisclosureGroup("教学安排（\(candidate.rules.count)）") {
+                    DisclosureGroup("查看教学安排（\(candidate.rules.count)）") {
                         ForEach(candidate.rules) { rule in
                             VStack(alignment: .leading, spacing: 4) {
                                 if let teacher = rule.teacherRaw { Text(teacher) }
@@ -221,18 +305,39 @@ struct GradeExpandedContent: View {
         default: Text("教学关联状态暂无法识别，请更新应用后重试。")
         }
     }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.headline)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    private func section<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
     }
 }
 
+enum GradeDetailDisplay {
+    static func useTwoColumns(width: CGFloat, accessibilitySize: Bool) -> Bool {
+        width >= 760 && !accessibilitySize
+    }
+    static func term(_ value: String) -> String {
+        let parts = value.split(separator: "-")
+        guard parts.count == 3, parts[0].count == 4, parts[1].count == 4,
+              Int(parts[0]) != nil, Int(parts[1]) != nil, ["1", "2"].contains(String(parts[2])) else { return value }
+        return "\(parts[0])–\(parts[1]) 学年 · 第 \(parts[2]) 学期"
+    }
+    static func percentScore(_ value: String) -> Double? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: #"^[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil,
+              let number = Double(trimmed), number.isFinite, (0...100).contains(number) else { return nil }
+        return number
+    }
+    static func teachers(_ rules: [GradeAssociationRule]) -> [String] {
+        var seen = Set<String>()
+        return rules.flatMap { rule -> [String] in
+            if let details = rule.teacherDetails, !details.isEmpty { return details.map(\.raw) }
+            return rule.teacherRaw.map { [$0] } ?? []
+        }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+         .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+}
 enum GradeHistory {
     static func records(for grade: GradeRecord, snapshot: AnalysisSnapshot?) -> [GradeRecord] {
         records(for: grade, all: snapshot?.byTerm.values.flatMap(\.grades) ?? [])

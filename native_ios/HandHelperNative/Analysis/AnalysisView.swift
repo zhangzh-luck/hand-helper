@@ -226,20 +226,25 @@ struct AnalysisView: View {
                 GradeExpandedContent(grade: route.grade, snapshot: model.snapshot,
                                      phase: associations.phases[route.context.termID] ?? .idle,
                                      retry: { associations.load(termID: route.context.termID, force: true) })
-                    .frame(maxWidth: 700)
+                    .frame(maxWidth: 1060)
                     .frame(maxWidth: .infinity)
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("成绩详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
                         guard gradeDetail.route?.id == route.id else { return }
                         AppHaptics.trigger(.detailClosed)
                         presentedGrade = nil
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .modifier(GradeBackButtonSurface())
                     }
-                    .accessibilityLabel("关闭成绩详情")
+                    .accessibilityLabel("返回")
                 }
             }
         }
@@ -505,6 +510,16 @@ struct AnalysisView: View {
         }
     }
 
+}
+
+private struct GradeBackButtonSurface: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(.regularMaterial, in: Circle())
+        }
+    }
 }
 
 @MainActor
