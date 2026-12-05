@@ -114,3 +114,34 @@ struct TodayAvatarLightboxView: View {
         .ignoresSafeArea()
     }
 }
+
+/// The image is the already-decoded snapshot captured when the preview opened.
+struct TodayAvatarFullScreenView: View {
+    let image: UIImage
+    let onClose: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let targetFrame = TodayAvatarLightboxLayout.targetImageFrame(in: geometry.size)
+            ZStack {
+                Color.black.ignoresSafeArea()
+                Image(uiImage: image)
+                    .resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: targetFrame.width, height: targetFrame.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .strokeBorder(.white, lineWidth: 2.5)
+                    }
+                    .position(x: targetFrame.midX, y: targetFrame.midY)
+                    .accessibilityLabel("头像大图")
+                GlassCloseButton(accessibilityLabel: "关闭头像预览", diameter: 54,
+                                 onDarkBackground: true, action: onClose)
+                    .position(TodayAvatarLightboxLayout.closeButtonCenter(for: targetFrame))
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .ignoresSafeArea()
+        .accessibilityAddTraits(.isModal)
+    }
+}

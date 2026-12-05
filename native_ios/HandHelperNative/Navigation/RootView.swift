@@ -40,14 +40,14 @@ struct RootView: View {
                                    scheduleEditor: scheduleEditor,
                                    manualCourseEditor: manualCourseEditor)
                     .ignoresSafeArea()
-                    .allowsHitTesting(avatarPreview == nil && !timetableDetail.isOverlayPresenting &&
+                    .allowsHitTesting((avatarPreview == nil || avatarPreviewCoordinator.nativeRoute != nil) && !timetableDetail.isOverlayPresenting &&
                                       !deleteConfirmation.isPresenting &&
                                       !scheduleEditor.isOverlayPresenting && !manualCourseEditor.isOverlayPresenting)
-                    .accessibilityHidden(avatarPreview != nil || timetableDetail.isOverlayPresenting ||
+                    .accessibilityHidden((avatarPreview != nil && avatarPreviewCoordinator.nativeRoute == nil) || timetableDetail.isOverlayPresenting ||
                                          deleteConfirmation.isPresenting ||
                                          scheduleEditor.isOverlayPresenting || manualCourseEditor.isOverlayPresenting)
             }
-            if let avatarPreview,
+            if let avatarPreview, avatarPreviewCoordinator.nativeRoute == nil,
                state.entry == .main, state.selectedTab == .today,
                state.canAccessPrivateData,
                avatarPreview.revision == state.authenticationRevision {
@@ -112,6 +112,9 @@ struct RootView: View {
             // The route owns a snapshot UIImage. Close it instead of allowing an
             // already-open preview to present an avatar that has since changed.
             clearAvatarPreview()
+        }
+        .onChange(of: avatarPreviewCoordinator.nativeRoute?.id) { oldID, newID in
+            if newID == nil, let oldID, avatarPreview?.id == oldID { clearAvatarPreview() }
         }
         .onChange(of: state.selectedTab) { oldTab, tab in
             if tab != .today { clearAvatarPreview() }
@@ -222,8 +225,8 @@ struct RootView: View {
               !gradeDetail.isPresenting, !deleteConfirmation.isPresenting,
               !scheduleEditor.isPresenting, !manualCourseEditor.isPresenting else { return }
         avatarPreviewVisible = false
-        avatarPreviewCoordinator.begin(routeID: route.id)
         avatarPreview = route
+        avatarPreviewCoordinator.beginNative(route: route)
     }
 
     private func closeAvatarPreview() {
@@ -261,23 +264,34 @@ enum AvatarPreviewClearPolicy {
 
 final class AvatarPreviewCoordinator: ObservableObject {
     @Published private(set) var isSourceAvatarHidden = false
+    @Published private(set) var nativeRoute: TodayAvatarPreviewRoute?
     private var activeRouteID: UUID?
 
     func begin(routeID: UUID) {
         activeRouteID = routeID
+        nativeRoute = nil
         isSourceAvatarHidden = true
+    }
+
+    func beginNative(route: TodayAvatarPreviewRoute) {
+        guard activeRouteID == nil else { return }
+        activeRouteID = route.id
+        isSourceAvatarHidden = false
+        nativeRoute = route
     }
 
     func finish(routeID: UUID) {
         guard activeRouteID == routeID else { return }
         activeRouteID = nil
         isSourceAvatarHidden = false
+        nativeRoute = nil
     }
 
     func clear() {
-        guard activeRouteID != nil || isSourceAvatarHidden else { return }
+        guard activeRouteID != nil || isSourceAvatarHidden || nativeRoute != nil else { return }
         activeRouteID = nil
         isSourceAvatarHidden = false
+        nativeRoute = nil
     }
 }
 

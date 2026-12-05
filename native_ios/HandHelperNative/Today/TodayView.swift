@@ -183,6 +183,14 @@ private struct ScheduleZoomSource: ViewModifier {
     }
 }
 
+private struct TodayAvatarZoomSource: ViewModifier {
+    let namespace: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.matchedTransitionSource(id: "today.hero.avatar", in: namespace) }
+        else { content }
+    }
+}
+
 @MainActor
 struct TodayView: View {
     @ObservedObject private var state: AppState
@@ -220,6 +228,9 @@ struct TodayView: View {
     @Namespace private var scheduleZoomNamespace
     @State private var scheduleCover: ScheduleEditorRoute?
     @State private var scheduleCoverRouteID: UUID?
+    @Namespace private var avatarZoomNamespace
+    @State private var avatarCover: TodayAvatarPreviewRoute?
+    @State private var avatarCoverRouteID: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(state: AppState, onAvatarPreview: @escaping @MainActor (TodayAvatarPreviewRoute) -> Void,
@@ -313,6 +324,30 @@ struct TodayView: View {
             } else {
                 scheduleFullScreen(route)
             }
+        }
+        .onChange(of: avatarPreviewCoordinator.nativeRoute?.id) { _, _ in
+            guard let route = avatarPreviewCoordinator.nativeRoute else { avatarCover = nil; return }
+            guard avatarCoverRouteID == nil else { return }
+            avatarCoverRouteID = route.id
+            avatarCover = route
+        }
+        .fullScreenCover(item: $avatarCover, onDismiss: finishAvatarCover) { route in
+            if #available(iOS 18.0, *), !reduceMotion {
+                avatarFullScreen(route)
+                    .navigationTransition(.zoom(sourceID: "today.hero.avatar", in: avatarZoomNamespace))
+            } else { avatarFullScreen(route) }
+        }
+    }
+
+    private func finishAvatarCover() {
+        if let id = avatarCoverRouteID { avatarPreviewCoordinator.finish(routeID: id) }
+        avatarCoverRouteID = nil
+    }
+
+    private func avatarFullScreen(_ route: TodayAvatarPreviewRoute) -> some View {
+        TodayAvatarFullScreenView(image: route.image) {
+            guard avatarPreviewCoordinator.nativeRoute?.id == route.id else { return }
+            avatarCover = nil
         }
     }
 
@@ -826,6 +861,7 @@ struct TodayView: View {
             .opacity(avatarPreviewCoordinator.isSourceAvatarHidden ? 0 : 1)
             .disabled(!canPreviewAvatar)
             .accessibilityLabel(canPreviewAvatar ? "查看头像大图" : "尚未设置头像")
+            .modifier(TodayAvatarZoomSource(namespace: avatarZoomNamespace))
         }
         .frame(width: min(avatarDimension, 88), height: min(avatarDimension, 88))
     }

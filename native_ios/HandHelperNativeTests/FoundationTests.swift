@@ -37,6 +37,25 @@ final class FoundationTests: XCTestCase {
         XCTAssertFalse(coordinator.isSourceAvatarHidden)
     }
 
+    @MainActor
+    func testNativeAvatarPreviewKeepsSourceVisibleAndRejectsStaleCompletion() {
+        let coordinator = AvatarPreviewCoordinator()
+        let first = TodayAvatarPreviewRoute(image: UIImage(), revision: 3, sourceFrameInGlobal: .zero)
+        let second = TodayAvatarPreviewRoute(image: UIImage(), revision: 4, sourceFrameInGlobal: .zero)
+        coordinator.beginNative(route: first)
+        XCTAssertEqual(coordinator.nativeRoute?.id, first.id)
+        XCTAssertFalse(coordinator.isSourceAvatarHidden)
+        coordinator.beginNative(route: second)
+        XCTAssertEqual(coordinator.nativeRoute?.id, first.id)
+        coordinator.clear()
+        coordinator.beginNative(route: second)
+        coordinator.finish(routeID: first.id)
+        XCTAssertEqual(coordinator.nativeRoute?.id, second.id)
+        coordinator.finish(routeID: second.id)
+        XCTAssertNil(coordinator.nativeRoute)
+        XCTAssertFalse(coordinator.isSourceAvatarHidden)
+    }
+
     func testSettingsNavigationSymbolsAreAvailable() {
         for symbol in ["clock", "square.and.arrow.down", "paintpalette", "photo",
                        "calendar.badge.plus", "doc.badge.plus", "house", "calendar", "chart.bar"] {
