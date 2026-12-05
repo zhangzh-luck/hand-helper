@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TimetableEmptyCellSelection: Equatable {
+struct TimetableEmptyCellSelection: Hashable {
     let owner: String
     let authenticationRevision: Int
     let termID: Int
@@ -14,6 +14,7 @@ struct TimetableEmptyCellSelection: Equatable {
 final class TimetableEmptyCellSelectionCoordinator: ObservableObject {
     @Published private(set) var selected: TimetableEmptyCellSelection?
     @Published private(set) var route: ManualCourseEditorRoute?
+    @Published private(set) var animationSource: TimetableEmptyCellSelection?
     private(set) var selectionOperationID: UUID?
     private var lastRouteOperationID: UUID?
 
@@ -49,7 +50,7 @@ final class TimetableEmptyCellSelectionCoordinator: ObservableObject {
 
     @discardableResult
     func open(_ cell: TimetableEmptyCellSelection, context: OpeningContext,
-              tappedAt: TimeInterval) -> OpenRejection? {
+              tappedAt: TimeInterval, preserveAnimationSource: Bool = false) -> OpenRejection? {
         let operationID = selectionOperationID
         let rejection: OpenRejection?
         if route != nil { rejection = .routeActive }
@@ -70,6 +71,7 @@ final class TimetableEmptyCellSelectionCoordinator: ObservableObject {
         TimetableAddCourseDiagnostics.record("T1_guards_passed", operationID: operationID, startedAt: tappedAt)
         let newRoute = ManualCourseEditorRoute(cell: cell, operationID: operationID ?? UUID(),
                                                tappedAt: tappedAt)
+        animationSource = preserveAnimationSource ? cell : nil
         clear(reason: "route_opening")
         lastRouteOperationID = newRoute.operationID
         route = newRoute
@@ -83,7 +85,10 @@ final class TimetableEmptyCellSelectionCoordinator: ObservableObject {
         TimetableAddCourseDiagnostics.record("route_cleared_\(reason)",
                                             operationID: route.operationID, startedAt: route.tappedAt)
         self.route = nil
+        animationSource = nil
     }
+
+    func invalidateAnimationSource() { animationSource = nil }
 
     func sheetDidDismiss() {
         TimetableAddCourseDiagnostics.record("sheet_onDismiss", operationID: lastRouteOperationID)

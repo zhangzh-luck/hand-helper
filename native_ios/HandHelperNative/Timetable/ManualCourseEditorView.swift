@@ -78,6 +78,7 @@ struct ManualCourseEditorPresentationRoute: Identifiable {
     let draft: ManualCourseDraft
     let periods: [PeriodInfo]
     let isEditing: Bool
+    let sourceCell: TimetableEmptyCellSelection?
     let onSave: ManualCourseEditorSaveAction
     let onFinish: () -> Void
 }
@@ -86,16 +87,19 @@ struct ManualCourseEditorPresentationRoute: Identifiable {
 final class ManualCourseEditorCoordinator: ObservableObject {
     @Published private(set) var route: ManualCourseEditorPresentationRoute?
     @Published private(set) var isVisible = false
+    @Published private(set) var savedFullScreenRouteID: UUID?
     private var isDismissing = false
 
     var isPresenting: Bool { route != nil }
+    var isOverlayPresenting: Bool { route != nil && route?.sourceCell == nil }
 
     func present(draft: ManualCourseDraft, periods: [PeriodInfo], isEditing: Bool,
+                 sourceCell: TimetableEmptyCellSelection? = nil,
                  onSave: @escaping ManualCourseEditorSaveAction,
                  onFinish: @escaping () -> Void) {
         guard route == nil else { return }
         route = ManualCourseEditorPresentationRoute(draft: draft, periods: periods,
-                                                    isEditing: isEditing, onSave: onSave,
+                                                    isEditing: isEditing, sourceCell: sourceCell, onSave: onSave,
                                                     onFinish: onFinish)
         isVisible = false
         isDismissing = false
@@ -129,6 +133,19 @@ final class ManualCourseEditorCoordinator: ObservableObject {
         route = nil
         isVisible = false
         isDismissing = false
+        savedFullScreenRouteID = nil
+    }
+
+    func markFullScreenSaved(id: UUID) {
+        guard route?.id == id, route?.sourceCell != nil else { return }
+        savedFullScreenRouteID = id
+    }
+
+    func finishFullScreen(id: UUID) {
+        guard let route, route.id == id, route.sourceCell != nil else { return }
+        self.route = nil
+        savedFullScreenRouteID = nil
+        route.onFinish()
     }
 }
 
@@ -138,7 +155,7 @@ struct ManualCourseEditorOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        if let route = coordinator.route {
+        if let route = coordinator.route, route.sourceCell == nil {
             GeometryReader { geometry in
                 ZStack {
                     Color.black
@@ -189,23 +206,76 @@ struct ManualCourseEditorView: View {
     let route: ManualCourseEditorPresentationRoute
     let maximumFormHeight: CGFloat
     let onClose: () -> Void
+    let onSaveSuccess: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @AccessibilityFocusState private var titleFocused: Bool
 
     init(route: ManualCourseEditorPresentationRoute, maximumFormHeight: CGFloat,
-         onClose: @escaping () -> Void) {
+         onClose: @escaping () -> Void, onSaveSuccess: @escaping () -> Void = {}) {
         _draft = State(initialValue: route.draft)
         self.route = route
         self.maximumFormHeight = maximumFormHeight
         self.onClose = onClose
+        self.onSaveSuccess = onSaveSuccess
     }
 
     var body: some View {
-        editorCard
-            .overlay { weekPickerOverlay }
+        Group {
+            if route.sourceCell != nil { fullScreenForm }
+            else { editorCard.overlay { weekPickerOverlay } }
+        }
         .onAppear { titleFocused = true }
+    }
+
+    private var fullScreenForm: some View {
+        NavigationStack {
+            Form {
+                Section("课程名称") {
+                    TextField("必填", text: $draft.name).accessibilityLabel("课程名称，必填")
+                        .accessibilityFocused($titleFocused)
+                }
+                Section("上课安排") {
+                    Button { showingWeekPicker = true } label: { LabeledContent("上课周次", value: weekSummary) }
+                        .buttonStyle(.plain)
+                    Picker("星期", selection: $draft.weekday) {
+                        ForEach(1...7, id: \.self) { day in
+                            Text(["周一", "周二", "周三", "周四", "周五", "周六", "周日"][day - 1]).tag(day)
+                        }
+                    }.pickerStyle(.menu)
+                    Picker("开始节次", selection: $draft.startPeriod) {
+                        ForEach(route.periods, id: \.periodNumber) { period in
+                            Text("第 \(period.periodNumber) 节 · \(TimetablePeriodLabel.safeTime(period.startTime))").tag(period.periodNumber)
+                        }
+                    }.pickerStyle(.menu)
+                    Picker("结束节次", selection: $draft.endPeriod) {
+                        ForEach(route.periods, id: \.periodNumber) { period in
+                            Text("第 \(period.periodNumber) 节 · \(TimetablePeriodLabel.safeTime(period.endTime))").tag(period.periodNumber)
+                        }
+                    }.pickerStyle(.menu)
+                }
+                Section("其他信息") {
+                    TextField("教室（选填）", text: $draft.room)
+                    TextField("任课教师（选填）", text: $draft.teacher)
+                }
+                if let errorMessage { Section { Text(errorMessage).foregroundStyle(.red).accessibilityIdentifier("manualCourseEditorError") } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("添加课程").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onClose) { Image(systemName: "xmark") }.disabled(pending).accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: save) { Image(systemName: "checkmark") }
+                        .disabled(pending || draft.validationMessage(availablePeriods: Set(route.periods.map(\.periodNumber))) != nil)
+                        .accessibilityLabel("保存课程").accessibilityIdentifier("manualCourseEditorSave")
+                }
+            }
+            .overlay { weekPickerOverlay }
+        }
+        .interactiveDismissDisabled(true)
     }
 
     private var weekSummary: String {
@@ -439,6 +509,7 @@ struct ManualCourseEditorView: View {
         defer { pending = false }
         do {
             try route.onSave(draft)
+            onSaveSuccess()
             onClose()
         } catch {
             errorMessage = error.localizedDescription

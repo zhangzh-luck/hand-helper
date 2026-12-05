@@ -195,6 +195,7 @@ struct TimetableView: View {
                                                 }) { projection in
                                 TimetableWeekPage(emptyCellSelection: emptyCellSelection,
                                                   detail: detail,
+                                                  manualCourseEditor: manualCourseEditor,
                                                   projection: projection,
                                                   periodCount: model.periods.count,
                                                   dynamicScale: gridScale,
@@ -315,8 +316,10 @@ struct TimetableView: View {
             }
             .onChange(of: model.snapshotRevision) { _, _ in
                 emptyCellSelection.clear(reason: "snapshot_changed")
-                emptyCellSelection.dismissRoute(reason: "snapshot_changed")
-                manualCourseEditor.clear()
+                if manualCourseEditor.savedFullScreenRouteID == nil {
+                    emptyCellSelection.dismissRoute(reason: "snapshot_changed")
+                    manualCourseEditor.clear()
+                }
                 deletingManualCourse = nil
                 pendingListManualAction = nil
                 clearManualConfirmation()
@@ -476,7 +479,7 @@ struct TimetableView: View {
                                         periodNumber: periodNumber, cell: cell,
                                         isSelected: isSelected)
                     }
-                    if isSelected, let selectedCell {
+                    if isSelected, !occupied, let selectedCell {
                         let hitSide = min(44, min(cell.width - 2, cell.height - 2))
                         Button {
                             let tappedAt = TimetableAddCourseDiagnostics.now
@@ -491,6 +494,7 @@ struct TimetableView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("添加课程，\(projection.dates[day - 1])，第 \(periodNumber) 节")
                         .frame(width: hitSide, height: hitSide)
+                        .modifier(ManualCourseZoomSource(cell: selectedCell, namespace: namespace))
                         .offset(x: cell.midX - hitSide / 2, y: cell.midY - hitSide / 2)
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                         .zIndex(1)
@@ -610,7 +614,8 @@ struct TimetableView: View {
             week: model.selectedWeek,
             snapshotRevision: model.snapshotRevision,
             verifiedOwner: try? state.requireCurrentAccount(revision: cell.authenticationRevision))
-        if emptyCellSelection.open(cell, context: context, tappedAt: tappedAt) == nil {
+        if emptyCellSelection.open(cell, context: context, tappedAt: tappedAt,
+                                   preserveAnimationSource: UIDevice.current.userInterfaceIdiom == .phone) == nil {
             AppHaptics.trigger(.detailOpened)
         }
     }
@@ -620,7 +625,9 @@ struct TimetableView: View {
                                              operationID: route.operationID,
                                              startedAt: route.tappedAt)
         manualCourseEditor.present(draft: ManualCourseDraft(cell: route.cell), periods: model.periods,
-                                   isEditing: false, onSave: { draft in
+                                   isEditing: false,
+                                   sourceCell: UIDevice.current.userInterfaceIdiom == .phone ? route.cell : nil,
+                                   onSave: { draft in
             try model.addManualCourse(draft, from: route.cell)
         }, onFinish: {
             guard emptyCellSelection.route?.id == route.id else { return }

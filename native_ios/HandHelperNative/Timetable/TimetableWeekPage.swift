@@ -13,16 +13,28 @@ struct TimetableZoomSource: ViewModifier {
     }
 }
 
+struct ManualCourseZoomSource: ViewModifier {
+    let cell: TimetableEmptyCellSelection
+    let namespace: Namespace.ID
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.matchedTransitionSource(id: cell, in: namespace) }
+        else { content }
+    }
+}
+
 /// A complete horizontal page: its dates stay above its own vertical grid.
 @MainActor
 struct TimetableWeekPage<Header: View, Grid: View>: View {
     @ObservedObject var emptyCellSelection: TimetableEmptyCellSelectionCoordinator
     @ObservedObject var detail: TimetableCourseDetailCoordinator
+    @ObservedObject var manualCourseEditor: ManualCourseEditorCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var zoomNamespace
     @State private var presentedRoute: TimetableDetailRoute?
     @State private var presentedRouteID: UUID?
     @State private var confirmingDelete = false
+    @State private var presentedManualRoute: ManualCourseEditorPresentationRoute?
+    @State private var presentedManualRouteID: UUID?
     let projection: WeeklyTimetableProjection
     let periodCount: Int
     let dynamicScale: CGFloat
@@ -32,13 +44,15 @@ struct TimetableWeekPage<Header: View, Grid: View>: View {
     let showUnplaced: ([UnplacedCourse]) -> Void
 
     init(emptyCellSelection: TimetableEmptyCellSelectionCoordinator,
-         detail: TimetableCourseDetailCoordinator, projection: WeeklyTimetableProjection,
+         detail: TimetableCourseDetailCoordinator, manualCourseEditor: ManualCourseEditorCoordinator,
+         projection: WeeklyTimetableProjection,
          periodCount: Int, dynamicScale: CGFloat, bottomPadding: CGFloat,
          header: @escaping (WeeklyTimetableProjection, TimetableGridMetrics) -> Header,
          grid: @escaping (WeeklyTimetableProjection, TimetableGridMetrics, TimetableEmptyCellSelection?, Namespace.ID) -> Grid,
          showUnplaced: @escaping ([UnplacedCourse]) -> Void) {
         self.emptyCellSelection = emptyCellSelection
         self.detail = detail
+        self.manualCourseEditor = manualCourseEditor
         self.projection = projection
         self.periodCount = periodCount
         self.dynamicScale = dynamicScale
@@ -71,7 +85,7 @@ struct TimetableWeekPage<Header: View, Grid: View>: View {
                 VStack(spacing: 0) {
                     header(projection, metrics)
                     ScrollView(.vertical) {
-                        grid(projection, metrics, emptyCellSelection.selected, zoomNamespace)
+                        grid(projection, metrics, emptyCellSelection.selected ?? emptyCellSelection.animationSource, zoomNamespace)
                             .padding(.bottom, bottomPadding)
                     }
                 }
@@ -95,6 +109,35 @@ struct TimetableWeekPage<Header: View, Grid: View>: View {
                 fullScreenDetail(route)
             }
         }
+        .onChange(of: manualCourseEditor.route?.id) { _, _ in
+            guard let route = manualCourseEditor.route else { presentedManualRoute = nil; return }
+            guard let cell = route.sourceCell, cell.week == projection.week,
+                  cell.termID == projection.term.id, presentedManualRouteID == nil else { return }
+            presentedManualRouteID = route.id
+            presentedManualRoute = route
+        }
+        .fullScreenCover(item: $presentedManualRoute, onDismiss: finishManualPresentation) { route in
+            if let cell = route.sourceCell {
+                if #available(iOS 18.0, *), !reduceMotion {
+                    manualForm(route).navigationTransition(.zoom(sourceID: cell, in: zoomNamespace))
+                } else { manualForm(route) }
+            }
+        }
+    }
+
+    private func finishManualPresentation() {
+        if let id = presentedManualRouteID { manualCourseEditor.finishFullScreen(id: id) }
+        presentedManualRouteID = nil
+    }
+
+    private func manualForm(_ route: ManualCourseEditorPresentationRoute) -> some View {
+        ManualCourseEditorView(route: route, maximumFormHeight: 0, onClose: {
+            guard manualCourseEditor.route?.id == route.id else { return }
+            presentedManualRoute = nil
+        }, onSaveSuccess: {
+            manualCourseEditor.markFullScreenSaved(id: route.id)
+            emptyCellSelection.invalidateAnimationSource()
+        })
     }
 
     private func finishPresentation() {

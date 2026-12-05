@@ -155,6 +155,39 @@ final class ManualCourseEditorTests: XCTestCase {
     }
 
     @MainActor
+    func testFullScreenSourceOutlivesSelectionButNotRouteOrSave() {
+        let coordinator = TimetableEmptyCellSelectionCoordinator()
+        coordinator.select(cell)
+        XCTAssertNil(coordinator.open(cell, context: context(), tappedAt: 10, preserveAnimationSource: true))
+        XCTAssertNil(coordinator.selected)
+        XCTAssertEqual(coordinator.animationSource, cell)
+        coordinator.invalidateAnimationSource()
+        XCTAssertNil(coordinator.animationSource)
+        XCTAssertNotNil(coordinator.route)
+        coordinator.dismissRoute(reason: "test")
+        XCTAssertNil(coordinator.route)
+    }
+
+    @MainActor
+    func testFullScreenCoordinatorWaitsForMatchingDismissal() throws {
+        let coordinator = ManualCourseEditorCoordinator()
+        var finished = 0
+        coordinator.present(draft: ManualCourseDraft(cell: cell), periods: [], isEditing: false,
+                            sourceCell: cell, onSave: { _ in }, onFinish: { finished += 1 })
+        let id = try XCTUnwrap(coordinator.route?.id)
+        XCTAssertTrue(coordinator.isPresenting)
+        XCTAssertFalse(coordinator.isOverlayPresenting)
+        coordinator.markFullScreenSaved(id: id)
+        XCTAssertEqual(coordinator.savedFullScreenRouteID, id)
+        coordinator.finishFullScreen(id: UUID())
+        XCTAssertEqual(finished, 0)
+        coordinator.finishFullScreen(id: id)
+        XCTAssertEqual(finished, 1)
+        XCTAssertFalse(coordinator.isPresenting)
+        XCTAssertNil(coordinator.savedFullScreenRouteID)
+    }
+
+    @MainActor
     func testPagerBusyAndSnapshotRevisionRejectWithoutOpening() {
         let coordinator = TimetableEmptyCellSelectionCoordinator()
         coordinator.select(cell)
