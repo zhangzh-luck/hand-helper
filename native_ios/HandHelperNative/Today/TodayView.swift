@@ -723,7 +723,9 @@ struct TodayView: View {
         // Include the pressed glass extent in the transition source without
         // changing the button's layout position or its hit target.
         .padding(.horizontal, scheduleButtonOverflow)
+        .padding(.vertical, scheduleButtonOverflow)
         .modifier(ScheduleZoomSource(namespace: scheduleZoomNamespace))
+        .padding(.vertical, -scheduleButtonOverflow)
         .padding(.horizontal, -scheduleButtonOverflow)
     }
 
