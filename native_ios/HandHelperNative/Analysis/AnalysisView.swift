@@ -101,7 +101,9 @@ struct AnalysisView: View {
                     #if GRADE_ZOOM_PROTOTYPE
                     GradeZoomPrototypeView()
                     #endif
-                    termPicker
+                    Text("成绩分析")
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
                     if model.offline, model.snapshot != nil {
                         Label("当前离线，显示本机缓存的成绩", systemImage: "wifi.slash")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -132,11 +134,13 @@ struct AnalysisView: View {
             } action: { size in
                 viewportSize = size
             }
-            .navigationTitle("成绩分析")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { termPicker }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                        .accessibilityLabel("刷新成绩")
+                        .accessibilityLabel("刷新全部学期成绩")
                         .disabled(model.refreshing || !state.canAccessPrivateData)
                 }
             }
@@ -319,18 +323,10 @@ struct AnalysisView: View {
                 }
             }
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("当前学期").font(.subheadline).foregroundStyle(.secondary)
-                    Text(model.selectedTerm?.displayName ?? "选择学期")
-                        .font(.headline).foregroundStyle(.primary).lineLimit(2)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.up.chevron.down").foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                Text(model.selectedTerm?.sourceTermID ?? "选择学期").lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
             }
-            .padding(16)
-            .background(Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 16))
         }
         .disabled(model.snapshot?.terms.isEmpty ?? true)
         .accessibilityLabel("选择学期，当前\(model.selectedTerm?.displayName ?? "无")")
@@ -352,13 +348,13 @@ struct AnalysisView: View {
     }
 
     private func metric(_ title: String, _ value: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Label(title, systemImage: symbol).font(.subheadline).foregroundStyle(.secondary)
             Text(value).font(.system(.title2, design: .rounded, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.75)
         }
-        .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
-        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Color(uiColor: .secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .combine)
@@ -642,28 +638,16 @@ struct GradeRowContent: View {
 }
 
 struct GradeSectionHeader: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
     let showsDelete: Bool
     let deleting: Bool
     let deleteDisabled: Bool
     let onDelete: () -> Void
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) {
-                    heading
-                    if showsDelete { deleteButton }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(alignment: .center, spacing: 12) {
-                    heading
-                    Spacer(minLength: 0)
-                    if showsDelete { deleteButton }
-                }
-            }
+        HStack(alignment: .center, spacing: 12) {
+            heading
+            Spacer(minLength: 0)
+            if showsDelete { deleteButton }
         }
     }
 
@@ -677,48 +661,23 @@ struct GradeSectionHeader: View {
 }
 
 struct GradeDeleteButton: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
     let deleting: Bool
     let disabled: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(role: .destructive, action: action) {
-            Group {
-                if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
-                    GradeDeleteVisualLabel(deleting: deleting)
-                        .glassEffect(.regular.tint(Color(uiColor: .systemRed)).interactive(),
-                                     in: Capsule())
-                } else {
-                    GradeDeleteVisualLabel(deleting: deleting)
-                        .background(Color(uiColor: .systemRed), in: Capsule())
-                }
+        Menu {
+            Button(role: .destructive, action: action) {
+                Label("删除本学期成绩", systemImage: "trash")
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+        } label: {
+            Image(systemName: "ellipsis")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(deleting ? "正在删除本学期成绩" : "删除本学期成绩")
+        .accessibilityLabel(deleting ? "正在删除本学期成绩" : "课程成绩操作")
+        .accessibilityHint("显示删除本学期成绩操作")
         .disabled(disabled)
-    }
-}
-
-struct GradeDeleteVisualLabel: View {
-    @ScaledMetric(relativeTo: .footnote) private var iconSize: CGFloat = 15
-    let deleting: Bool
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "trash")
-                .font(.system(size: iconSize, weight: .semibold))
-            Text(deleting ? "正在删除" : "删除本学期成绩")
-                .font(.footnote.weight(.semibold))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 13)
-        .padding(.vertical, 8)
-        .frame(minHeight: 38)
     }
 }
