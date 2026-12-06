@@ -80,6 +80,22 @@ struct AnalysisView: View {
 
     var body: some View {
         NavigationStack {
+            analysisRoot
+        }
+    }
+
+    private var analysisRoot: some View {
+        analysisLifecycle
+            .navigationDestination(item: gradeNavigationBinding, destination: gradeNavigationDestination)
+            .sheet(item: $reportRoute) { route in
+                GradeAIReportView(analysis: route.analysis, origin: route.origin) {
+                    reportRoute = nil
+                    model.generateAnalysis(force: true) { showReport($0, origin: .freshGeneration) }
+                }
+            }
+    }
+
+    private var analysisContent: some View {
             ZStack {
                 if let wallpaperImage, !reduceTransparency, contrast != .increased {
                     GeometryReader { proxy in
@@ -143,6 +159,10 @@ struct AnalysisView: View {
                         .disabled(model.refreshing || !state.canAccessPrivateData)
                 }
             }
+    }
+
+    private var analysisLifecycle: some View {
+        analysisContent
             .task { loadWallpaper(); model.loadIfNeeded() }
             .onChange(of: state.selectedTab) { _, tab in
                 if tab == .analysis {
@@ -181,14 +201,6 @@ struct AnalysisView: View {
             .onChange(of: gradeDetail.route?.id) { _, id in
                 if id == nil { presentedGrade = nil }
             }
-            .navigationDestination(item: gradeNavigationBinding, destination: gradeNavigationDestination)
-            .sheet(item: $reportRoute) { route in
-                GradeAIReportView(analysis: route.analysis, origin: route.origin) {
-                    reportRoute = nil
-                    model.generateAnalysis(force: true) { showReport($0, origin: .freshGeneration) }
-                }
-            }
-        }
     }
 
     private func loadWallpaper() {
