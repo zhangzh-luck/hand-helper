@@ -133,6 +133,72 @@ struct AnalysisReportRoute: Identifiable {
     let origin: Origin
 }
 
+enum AnalysisHistoryPresentation {
+    static func sorted(_ reports: [GradeAIAnalysis]) -> [GradeAIAnalysis] {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let standard = ISO8601DateFormatter()
+        return reports.sorted {
+            let left = fractional.date(from: $0.createdAt) ?? standard.date(from: $0.createdAt)
+            let right = fractional.date(from: $1.createdAt) ?? standard.date(from: $1.createdAt)
+            switch (left, right) {
+            case let (a?, b?): return a == b ? ($0.id ?? 0) > ($1.id ?? 0) : a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return $0.createdAt > $1.createdAt
+            }
+        }
+    }
+}
+
+struct AnalysisHistoryView: View {
+    let snapshot: AnalysisSnapshot?
+    let selectedTermID: Int?
+    let open: (GradeAIAnalysis) -> Void
+    @State private var allTerms = false
+
+    var body: some View {
+        List {
+            Picker("报告范围", selection: $allTerms) {
+                Text("本学期").tag(false)
+                Text("全部学期").tag(true)
+            }.pickerStyle(.segmented)
+            ForEach(snapshot?.terms ?? [], id: \.id) { term in
+                if allTerms || term.id == selectedTermID {
+                    let reports = AnalysisHistoryPresentation.sorted(snapshot?.byTerm[term.id]?.history ?? [])
+                    if !reports.isEmpty {
+                        Section(allTerms ? term.displayName : "历史报告") {
+                            ForEach(Array(reports.enumerated()), id: \.offset) { index, report in
+                                Button { open(report) } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            HStack {
+                                                Text("AI 成绩分析 · \(report.model)")
+                                                if index == 0 { Text("最新").font(.caption).foregroundStyle(.secondary) }
+                                            }
+                                            Text(AnalysisReportPresentation.displayTime(report.createdAt))
+                                                .font(.footnote).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            if !(snapshot?.terms ?? []).contains(where: { term in
+                (allTerms || term.id == selectedTermID) && !(snapshot?.byTerm[term.id]?.history ?? []).isEmpty
+            }) {
+                Text("暂无历史分析报告").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("历史 AI 分析")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 struct AnalysisReportBlock: Identifiable, Equatable {
     enum Kind: Equatable {
         case heading
@@ -227,16 +293,19 @@ struct GradeAIReportView: View {
     let analysis: GradeAIAnalysis
     let origin: AnalysisReportRoute.Origin
     let onRegenerate: () -> Void
+    let canRegenerate: Bool
     private let reportBlocks: [AnalysisReportRenderedBlock]
     private let displayTime: String
 
     init(
         analysis: GradeAIAnalysis,
         origin: AnalysisReportRoute.Origin,
+        canRegenerate: Bool = true,
         onRegenerate: @escaping () -> Void
     ) {
         self.analysis = analysis
         self.origin = origin
+        self.canRegenerate = canRegenerate
         self.onRegenerate = onRegenerate
         reportBlocks = AnalysisReportPresentation.renderedBlocks(from: analysis.content)
         displayTime = AnalysisReportPresentation.displayTime(analysis.createdAt)
@@ -253,6 +322,7 @@ struct GradeAIReportView: View {
                     .buttonStyle(.bordered)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityHint("基于当前成绩重新发起 AI 分析")
+                    .disabled(!canRegenerate)
                     Divider()
                     reportContent
                 }

@@ -2,6 +2,20 @@ import XCTest
 @testable import HandHelperNative
 
 final class AnalysisReportPresentationTests: XCTestCase {
+    func testHistorySortUsesActualTimestampsAndRetainsIndependentReports() {
+        func report(_ id: Int, _ term: Int, _ time: String) -> GradeAIAnalysis {
+            GradeAIAnalysis(id: id, termID: term, content: "示例", provider: "test",
+                            model: "test", createdAt: time, cached: false)
+        }
+        let reports = [
+            report(1, 1, "2026-01-01T10:00:00Z"),
+            report(2, 2, "2026-01-01T19:00:00+08:00"),
+            report(3, 1, "2026-01-01T09:00:00Z")
+        ]
+        XCTAssertEqual(AnalysisHistoryPresentation.sorted(reports).compactMap(\.id), [2, 1, 3])
+        XCTAssertEqual(AnalysisHistoryPresentation.sorted(reports.filter { $0.termID == 1 }).compactMap(\.id), [1, 3])
+    }
+
     func testMarkdownBlocksPreserveHierarchyAndRenderInlineBold() {
         let content = "## 总体情况\n本学期表现 **稳定**。\n\n- **优势**：课程完成度高\n- 继续保持"
         let blocks = AnalysisReportPresentation.blocks(from: content)

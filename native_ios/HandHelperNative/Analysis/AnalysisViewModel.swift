@@ -234,6 +234,9 @@ final class AnalysisViewModel: ObservableObject {
                                                 forceRefresh: persisted.forceRefresh,
                                                 job: job, createdAt: persisted.createdAt)
                 try persist(saved, owner: owner, revision: revision)
+                // The user may have switched terms while the create request was in flight.
+                // Keep the durable job for its own term without updating another term's UI.
+                guard selectedTermID == persisted.termID else { return }
                 receive(job, owner: owner, revision: revision, token: token, completion: completion)
                 if job.status.isActive, visible {
                     poll(jobID: job.jobID, owner: owner, revision: revision,
@@ -241,11 +244,15 @@ final class AnalysisViewModel: ObservableObject {
                 }
             } catch {
                 guard isCurrent(owner: owner, revision: revision, token: token) else { return }
+                if let apiError = error as? APIError,
+                   case .server(let status, _) = apiError, status == 409 {
+                    removePersisted(id: persisted.id, owner: owner, revision: revision)
+                }
+                guard selectedTermID == persisted.termID else { return }
                 analyzing = false
                 recoveringAnalysisJob = true
                 if let apiError = error as? APIError,
                    case .server(let status, _) = apiError, status == 409 {
-                    removePersisted(id: persisted.id, owner: owner, revision: revision)
                     recoveringAnalysisJob = false
                 }
                 actionError = error.localizedDescription

@@ -87,8 +87,12 @@ struct AnalysisView: View {
     private var analysisRoot: some View {
         analysisLifecycle
             .navigationDestination(item: gradeNavigationBinding, destination: gradeNavigationDestination)
+            .navigationDestination(isPresented: $historyOpen) { analysisHistory }
             .sheet(item: $reportRoute) { route in
-                GradeAIReportView(analysis: route.analysis, origin: route.origin) {
+                GradeAIReportView(analysis: route.analysis, origin: route.origin,
+                                  canRegenerate: route.analysis.termID == model.selectedTermID) {
+                    guard route.analysis.termID == model.selectedTermID,
+                          state.canAccessPrivateData else { return }
                     reportRoute = nil
                     model.generateAnalysis(force: true) { showReport($0, origin: .freshGeneration) }
                 }
@@ -154,9 +158,7 @@ struct AnalysisView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { termPicker }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                        .accessibilityLabel("刷新全部学期成绩")
-                        .disabled(model.refreshing || !state.canAccessPrivateData)
+                    analysisActions
                 }
             }
     }
@@ -173,6 +175,8 @@ struct AnalysisView: View {
             }
             .onChange(of: state.authenticationRevision) { _, _ in
                 gradeDetail.clear()
+                historyOpen = false
+                reportRoute = nil
                 deleteTermID = nil
                 wallpaperImage = nil
                 model.authenticationDidChange()
@@ -213,7 +217,7 @@ struct AnalysisView: View {
     private func openGradeDetail(_ grade: GradeRecord) {
         guard state.selectedTab == .analysis, state.canAccessPrivateData,
               presentedGrade == nil,
-              reportRoute == nil, deleteTermID == nil,
+              reportRoute == nil, !historyOpen, deleteTermID == nil,
               !timetableDetail.isPresenting,
               let termID = model.selectedTermID, grade.termID == termID,
               model.selectedData?.grades.first(where: { $0.id == grade.id }) == grade,
@@ -283,13 +287,15 @@ struct AnalysisView: View {
         _ analysis: GradeAIAnalysis,
         origin: AnalysisReportRoute.Origin
     ) {
-        guard !gradeDetail.isPresenting, deleteTermID == nil,
+        guard !gradeDetail.isPresenting, reportRoute == nil, deleteTermID == nil,
               state.selectedTab == .analysis, state.canAccessPrivateData else { return }
         reportRoute = AnalysisReportRoute(analysis: analysis, origin: origin)
     }
 
     private func confirmGradeDeletion() {
         guard !gradeDetail.isPresenting, reportRoute == nil, !model.deleting,
+              !model.refreshing, !model.analyzing, !model.offline,
+              model.selectedData?.grades.isEmpty == false,
               let termID = model.selectedTermID,
               let owner = try? state.requireCurrentAccount(revision: state.authenticationRevision)
         else { return }
@@ -309,6 +315,34 @@ struct AnalysisView: View {
         }) {
             deleteTermID = nil
         }
+    }
+
+    private var analysisActions: some View {
+        Menu {
+            Button {
+                model.generateAnalysis { showReport($0, origin: currentAnalysisOrigin) }
+            } label: {
+                Label(model.analyzing ? "正在分析本学期成绩" : "发起 AI 成绩分析", systemImage: "sparkles")
+            }
+            .disabled(model.analyzing || model.recoveringAnalysisJob ||
+                      model.analysisJob?.status.isActive == true || model.analysisJobNeedsManualAttention ||
+                      model.refreshing || model.offline ||
+                      model.selectedData?.grades.isEmpty != false || !state.canAccessPrivateData)
+            Button { model.refresh() } label: {
+                Label(model.refreshing ? "正在刷新成绩" : "刷新全部学期成绩", systemImage: "arrow.clockwise")
+            }
+            .disabled(model.refreshing || !state.canAccessPrivateData)
+            Divider()
+            Button(role: .destructive) { confirmGradeDeletion() } label: {
+                Label("删除本学期成绩", systemImage: "trash")
+            }
+            .disabled(model.selectedData?.grades.isEmpty != false || model.offline ||
+                      model.deleting || model.refreshing || model.analyzing || !state.canAccessPrivateData)
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuOrder(.fixed)
+        .accessibilityLabel("成绩分析操作")
     }
 
     private var termPicker: some View {
@@ -359,129 +393,93 @@ struct AnalysisView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var latestReport: GradeAIAnalysis? {
+        let reports = (model.selectedData?.history ?? []) + (model.currentAnalysis.map { [$0] } ?? [])
+        return AnalysisHistoryPresentation.sorted(reports.filter { $0.termID == model.selectedTermID }).first
+    }
+
     private var aiSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("AI 成绩分析").font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: 0) {
-                if model.recoveringAnalysisJob {
-                    HStack(spacing: 12) {
-                        Image(systemName: "arrow.clockwise.circle")
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("分析任务等待恢复")
-                                .font(.body.weight(.medium))
-                            Text("网络恢复后可使用相同任务标识继续查询，不会重复创建分析。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Button("重试连接") { model.resumeAnalysisJob() }
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .frame(minHeight: 54)
-                } else if model.analyzing || model.analysisJob?.status.isActive == true {
-                    HStack(spacing: 12) {
+            HStack {
+                Text("AI 成绩分析").font(.title3.weight(.semibold))
+                Spacer()
+                Button { historyOpen = true } label: {
+                    HStack { Text("历史记录"); Image(systemName: "chevron.right") }
+                }
+                .disabled(!state.canAccessPrivateData || gradeDetail.isPresenting)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                if model.recoveringAnalysisJob || model.analyzing || model.analysisJob?.status.isActive == true {
+                    HStack {
                         ProgressView()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(model.analysisStatusText ?? "正在分析")
-                                .font(.body.weight(.medium))
-                            Text("任务已保存在服务器，可离开此页面后稍后继续查看。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                        VStack(alignment: .leading) {
+                            Text("正在分析本学期成绩")
+                            if let status = model.analysisStatusText {
+                                Text(status).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
-                        Spacer(minLength: 8)
+                        Spacer()
                         if model.canCancelAnalysisJob {
                             Button("取消", role: .destructive) { model.cancelAnalysis() }
-                                .font(.subheadline.weight(.medium))
+                        } else if model.recoveringAnalysisJob {
+                            Button("重试连接") { model.resumeAnalysisJob() }
                         }
                     }
-                    .frame(minHeight: 54)
-                    .accessibilityElement(children: .combine)
                 } else if model.analysisJobNeedsManualAttention {
-                    HStack(spacing: 12) {
-                        Image(systemName: "questionmark.circle")
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("分析任务状态待确认")
-                                .font(.body.weight(.medium))
-                            Text("可使用原任务标识重新查询；不会自动创建新的分析请求。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Button("重新查询") { model.resumeAnalysisJob() }
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .frame(minHeight: 54)
-                } else {
-                    Button {
-                        if let result = model.currentAnalysis {
-                            showReport(result, origin: currentAnalysisOrigin)
-                        } else {
-                            model.generateAnalysis { showReport($0, origin: currentAnalysisOrigin) }
-                        }
-                    } label: {
-                        HStack {
-                            Label(model.currentAnalysis == nil ? "生成 AI 成绩分析" : "查看 AI 成绩分析",
-                                  systemImage: "sparkles")
-                            Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                    .disabled(model.refreshing || model.offline ||
-                              model.selectedData?.grades.isEmpty != false)
-                }
-                Divider()
-                Button {
-                    withAnimation(.smooth) { historyOpen.toggle() }
-                } label: {
                     HStack {
-                        Text("历史分析")
+                        Text("分析任务状态待确认")
                         Spacer()
-                        Text("\(model.selectedData?.history.count ?? 0) 条")
-                            .foregroundStyle(.secondary)
-                        Image(systemName: historyOpen ? "chevron.down" : "chevron.right")
-                            .foregroundStyle(.secondary)
+                        Button("重新查询") { model.resumeAnalysisJob() }
                     }
-                    .frame(minHeight: 44)
                 }
-                if historyOpen {
-                    ForEach(model.selectedData?.history ?? []) { result in
-                        Divider()
-                        Button {
-                            showReport(result, origin: .history)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(result.model).font(.body.weight(.medium))
-                                Text(result.createdAt.replacingOccurrences(of: "T", with: " "))
+                if let report = latestReport {
+                    Button { showReport(report, origin: report == model.currentAnalysis ? currentAnalysisOrigin : .history) } label: {
+                        HStack {
+                            Image(systemName: "sparkles")
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("最新分析报告").font(.body.weight(.medium))
+                                Text(AnalysisReportPresentation.displayTime(report.createdAt))
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                } else if !model.analyzing && !model.recoveringAnalysisJob && model.analysisJob?.status.isActive != true {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("暂无分析报告")
+                            Text("通过右上角菜单发起分析。").font(.footnote).foregroundStyle(.secondary)
                         }
-                    }
-                    if model.selectedData?.history.isEmpty != false {
-                        Text("当前学期还没有历史分析。")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                            .padding(.vertical, 12)
+                    } icon: { Image(systemName: "sparkles") }
+                }
+                if let error = model.actionError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                    if model.analysisJob?.status == .failed && !model.analyzing && !model.recoveringAnalysisJob {
+                        Button("重试分析") { model.generateAnalysis { showReport($0, origin: currentAnalysisOrigin) } }
+                            .disabled(model.refreshing || model.offline || model.selectedData?.grades.isEmpty != false)
                     }
                 }
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .background(Color(uiColor: .secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 16))
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
             Text("仅在你点击生成后，将当前学期课程名称、成绩、学分和绩点发送给已配置的模型服务。")
                 .font(.footnote).foregroundStyle(.secondary)
-            if let error = model.actionError { Text(error).font(.footnote).foregroundStyle(.red) }
+        }
+    }
+
+    private var analysisHistory: some View {
+        AnalysisHistoryView(snapshot: model.snapshot, selectedTermID: model.selectedTermID) { result in
+            showReport(result, origin: .history)
         }
     }
 
     private var gradesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             let grades = model.selectedData?.grades ?? []
-            GradeSectionHeader(showsDelete: !grades.isEmpty && !model.offline,
-                               deleting: model.deleting,
-                               deleteDisabled: model.deleting || model.refreshing || model.analyzing) {
-                confirmGradeDeletion()
-            }
+            GradeSectionHeader(showsDelete: false, deleting: model.deleting,
+                               deleteDisabled: true, onDelete: {})
             if grades.isEmpty {
                 ContentUnavailableView("暂无课程成绩", systemImage: "doc.text",
                                        description: Text("导入并确认成绩后，这里会显示课程明细。"))
