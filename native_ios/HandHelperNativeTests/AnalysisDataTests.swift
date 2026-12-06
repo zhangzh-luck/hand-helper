@@ -160,6 +160,122 @@ final class AnalysisDataTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryCacheDoesNotCrossAccountOrService() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let api = AnalysisAPIStub(responses: [
+            "/api/v1/terms": terms, "/api/v1/grades?term_id=8": grades,
+            "/api/v1/grades/summary?term_id=8": summary,
+            "/api/v1/grades/ai-analyses?term_id=8": "[]"
+        ])
+        let alice = await makeState(user: "alice", api: api)
+        let bob = await makeState(user: "bob", api: api)
+        let aliceOwner = try alice.requireCurrentAccount(revision: alice.authenticationRevision)
+        let bobOwner = try bob.requireCurrentAccount(revision: bob.authenticationRevision)
+        let first = URL(string: "https://first.example")!
+        let second = URL(string: "https://second.example")!
+        let repo = AnalysisRepository(state: alice, api: api, directory: folder, baseURL: first)
+        _ = try await repo.refresh(owner: aliceOwner, revision: alice.authenticationRevision)
+        XCTAssertNil(try AnalysisRepository(state: alice, api: api, directory: folder, baseURL: second)
+            .cached(owner: aliceOwner, revision: alice.authenticationRevision))
+        XCTAssertNil(try AnalysisRepository(state: bob, api: api, directory: folder, baseURL: first)
+            .cached(owner: bobOwner, revision: bob.authenticationRevision))
+    }
+
+    @MainActor
+    func testCancelledOldRefreshCannotClearHistoryDirtyMarker() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let api = DelayedHistoryAPI(responses: [
+            "/api/v1/terms": terms, "/api/v1/grades?term_id=8": grades,
+            "/api/v1/grades/summary?term_id=8": summary
+        ])
+        let state = await makeState(user: "alice", api: api)
+        let revision = state.authenticationRevision
+        let owner = try state.requireCurrentAccount(revision: revision)
+        let repo = AnalysisRepository(state: state, api: api, directory: folder)
+        let refresh = Task { try await repo.refresh(owner: owner, revision: revision) }
+        await fulfillment(of: [api.historyStarted], timeout: 3)
+        guard api.historyContinuation != nil else {
+            refresh.cancel()
+            XCTFail("History request did not start")
+            return
+        }
+        refresh.cancel()
+        try await repo.deleteAnalysisHistory(termID: 8, owner: owner, revision: revision)
+        api.finishHistory()
+        do {
+            _ = try await refresh.value
+            XCTFail("A cancelled old refresh must not publish its snapshot")
+        } catch {}
+        XCTAssertNil(try repo.cached(owner: owner, revision: revision))
+    }
+
+    @MainActor
+    func testHistoryDeletionTimeoutDisconnectAndCancellationFailClosed() async throws {
+        let failures: [Error] = [APIError.timeout, APIError.connection, CancellationError()]
+        for failure in failures {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let api = AnalysisAPIStub(responses: [
+                "/api/v1/terms": terms, "/api/v1/grades?term_id=8": grades,
+                "/api/v1/grades/summary?term_id=8": summary,
+                "/api/v1/grades/ai-analyses?term_id=8": "[]"
+            ])
+            let state = await makeState(user: "alice", api: api)
+            let revision = state.authenticationRevision
+            let owner = try state.requireCurrentAccount(revision: revision)
+            let repo = AnalysisRepository(state: state, api: api, directory: folder)
+            _ = try await repo.refresh(owner: owner, revision: revision)
+            api.deleteError = failure
+            do {
+                try await repo.deleteAnalysisHistory(termID: 8, owner: owner, revision: revision)
+                XCTFail("An uncertain deletion must not report success")
+            } catch {}
+            let restarted = AnalysisRepository(state: state, api: api, directory: folder)
+            XCTAssertNil(try restarted.cached(owner: owner, revision: revision))
+            api.deleteError = nil
+            _ = try await restarted.refresh(owner: owner, revision: revision)
+            XCTAssertNotNil(try restarted.cached(owner: owner, revision: revision))
+        }
+    }
+
+    @MainActor
+    func testSuccessfulDeletionWithUnwritableSnapshotFailsClosedAcrossRestart() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let history = #"[{"id":1,"term_id":8,"content":"旧报告","provider":"test","model":"test","created_at":"2026-01-01T00:00:00Z","cached":false}]"#
+        let historyPath = "/api/v1/grades/ai-analyses?term_id=8"
+        let api = AnalysisAPIStub(responses: [
+            "/api/v1/terms": terms, "/api/v1/grades?term_id=8": grades,
+            "/api/v1/grades/summary?term_id=8": summary, historyPath: history,
+            historyPath + "#DELETE": #"{"deleted":1}"#
+        ])
+        let state = await makeState(user: "alice", api: api)
+        let revision = state.authenticationRevision
+        let owner = try state.requireCurrentAccount(revision: revision)
+        let repo = AnalysisRepository(state: state, api: api, directory: folder)
+        _ = try await repo.refresh(owner: owner, revision: revision)
+        let cache = folder.appendingPathComponent("analysis_native_snapshot_v1.json")
+        let original = try Data(contentsOf: cache)
+        api.onDelete = {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        }
+        try await repo.deleteAnalysisHistory(termID: 8, owner: owner, revision: revision)
+        XCTAssertEqual(try Data(contentsOf: cache), original, "Both cache rewrite and removal should fail")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let restarted = AnalysisRepository(state: state, api: api, directory: folder)
+        XCTAssertNil(try restarted.cached(owner: owner, revision: revision))
+        api.onDelete = nil
+        api.responses[historyPath] = "[]"
+        _ = try await restarted.refresh(owner: owner, revision: revision)
+        XCTAssertEqual(try restarted.cached(owner: owner, revision: revision)?.byTerm[8]?.history.count, 0)
+    }
+
+    @MainActor
     func testHistoryDeletionUncertainOutcomeBlocksOfflineCacheUntilRefresh() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -372,6 +488,34 @@ final class AnalysisDataTests: XCTestCase {
     }
 }
 
+private final class DelayedHistoryAPI: APIClientProtocol {
+    let responses: [String: String]
+    let historyStarted = XCTestExpectation(description: "Old history request started")
+    var historyContinuation: CheckedContinuation<String, Error>?
+    init(responses: [String: String]) { self.responses = responses }
+    func request<Value: Decodable>(_ method: String, path: String, body: Data?,
+                                    preserveSessionOnPasswordError: Bool) async throws -> Value {
+        let json: String
+        if method == "DELETE" {
+            json = #"{"deleted":1}"#
+        } else if path == "/api/v1/grades/ai-analyses?term_id=8" {
+            json = try await withCheckedThrowingContinuation {
+                historyContinuation = $0
+                historyStarted.fulfill()
+            }
+        } else if let response = responses[path] {
+            json = response
+        } else {
+            throw APIError.invalidResponse
+        }
+        return try JSONDecoder().decode(Value.self, from: Data(json.utf8))
+    }
+    func finishHistory() {
+        historyContinuation?.resume(returning: "[]")
+        historyContinuation = nil
+    }
+}
+
 private final class AssociationControlledAPI: APIClientProtocol {
     var pending: [CheckedContinuation<String, Error>?] = []
     func request<Value: Decodable>(_ method: String, path: String, body: Data?,
@@ -424,13 +568,19 @@ private final class AnalysisDelayedRepository: AnalysisRepositoryProtocol {
 }
 
 private final class AnalysisAPIStub: APIClientProtocol {
-    let responses: [String: String]
+    var responses: [String: String]
+    var onDelete: (() throws -> Void)?
+    var deleteError: Error?
     var paths: [String] = []
     init(responses: [String: String]) { self.responses = responses }
     func request<Value: Decodable>(_ method: String, path: String, body: Data?,
                                     preserveSessionOnPasswordError: Bool) async throws -> Value {
         let key = method == "DELETE" ? path + "#DELETE" : path
         paths.append(key)
+        if method == "DELETE" {
+            try onDelete?()
+            if let deleteError { throw deleteError }
+        }
         guard let response = responses[key] ?? responses.first(where: { key.hasPrefix($0.key) })?.value else {
             throw APIError.invalidResponse
         }
