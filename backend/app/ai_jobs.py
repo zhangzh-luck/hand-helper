@@ -11,7 +11,7 @@ import hashlib
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -133,6 +133,8 @@ async def create_or_reuse_job(
     direct_worker: str | None = None,
 ) -> GradeAiJobOut:
     """Persist a task before execution and atomically deduplicate active work."""
+    if db.bind and db.bind.dialect.name == "sqlite":
+        await db.execute(text("BEGIN IMMEDIATE"))
     setting = await db.get(AiProviderSetting, 1)
     if setting is None or not setting.is_enabled:
         raise AiConfigurationError("请先在设置中配置模型服务")
