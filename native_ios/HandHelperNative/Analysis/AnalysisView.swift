@@ -51,7 +51,6 @@ struct AnalysisView: View {
     @State private var viewportSize: CGSize = .zero
     @Namespace private var gradeZoomNamespace
     @State private var presentedGrade: GradeDetailRoute?
-    @State private var gradeCoverRouteID: UUID?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -150,7 +149,6 @@ struct AnalysisView: View {
                     model.visibilityDidChange(true)
                 } else {
                     model.visibilityDidChange(false)
-                    gradeDetail.clear()
                 }
             }
             .onChange(of: state.authenticationRevision) { _, _ in
@@ -183,13 +181,13 @@ struct AnalysisView: View {
             .onChange(of: gradeDetail.route?.id) { _, id in
                 if id == nil { presentedGrade = nil }
             }
-            .fullScreenCover(item: $presentedGrade, onDismiss: finishGradePresentation) { route in
+            .navigationDestination(item: gradeNavigationBinding) { route in
                 if #available(iOS 18.0, *), !reduceMotion {
-                    gradeFullScreen(route)
+                    gradeDestination(route)
                         .navigationTransition(.zoom(sourceID: GradeZoomSourceID(grade: route.grade),
                                                     in: gradeZoomNamespace))
                 } else {
-                    gradeFullScreen(route)
+                    gradeDestination(route)
                 }
             }
             .sheet(item: $reportRoute) { route in
@@ -210,7 +208,7 @@ struct AnalysisView: View {
 
     private func openGradeDetail(_ grade: GradeRecord) {
         guard state.selectedTab == .analysis, state.canAccessPrivateData,
-              gradeCoverRouteID == nil,
+              presentedGrade == nil,
               reportRoute == nil, deleteTermID == nil,
               !timetableDetail.isPresenting,
               let termID = model.selectedTermID, grade.termID == termID,
@@ -222,46 +220,32 @@ struct AnalysisView: View {
             termID: termID, gradeID: grade.id)
         if gradeDetail.open(grade: grade, context: context) {
             guard let route = gradeDetail.route else { return }
-            gradeCoverRouteID = route.id
             presentedGrade = route
             AppHaptics.trigger(.detailOpened)
         }
     }
 
-    private func finishGradePresentation() {
-        if let id = gradeCoverRouteID, gradeDetail.route?.id == id {
-            gradeDetail.clear()
-        }
-        gradeCoverRouteID = nil
+    private var gradeNavigationBinding: Binding<GradeDetailRoute?> {
+        Binding(get: { presentedGrade }, set: { newValue in
+            let previousID = presentedGrade?.id
+            presentedGrade = newValue
+            if newValue == nil, let previousID {
+                gradeDetail.navigationDidDismiss(id: previousID)
+            }
+        })
     }
 
-    private func gradeFullScreen(_ route: GradeDetailRoute) -> some View {
-        NavigationStack {
-            ScrollView {
-                GradeExpandedContent(grade: route.grade, snapshot: model.snapshot,
-                                     phase: associations.phases[route.context.termID] ?? .idle,
-                                     retry: { associations.load(termID: route.context.termID, force: true) })
-                    .frame(maxWidth: 1060)
-                    .frame(maxWidth: .infinity)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("成绩详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        guard gradeDetail.route?.id == route.id else { return }
-                        AppHaptics.trigger(.detailClosed)
-                        presentedGrade = nil
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("返回")
-                }
-            }
+    private func gradeDestination(_ route: GradeDetailRoute) -> some View {
+        ScrollView {
+            GradeExpandedContent(grade: route.grade, snapshot: model.snapshot,
+                                 phase: associations.phases[route.context.termID] ?? .idle,
+                                 retry: { associations.load(termID: route.context.termID, force: true) })
+                .frame(maxWidth: 1060)
+                .frame(maxWidth: .infinity)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("成绩详情")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             gradeDetail.markOpen(id: route.id)
             associations.load(termID: route.context.termID)

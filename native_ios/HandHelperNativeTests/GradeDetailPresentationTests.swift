@@ -77,6 +77,40 @@ final class GradeDetailPresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testNavigationDismissClearsOnlyMatchingRoute() throws {
+        let detail = GradeDetailCoordinator()
+        XCTAssertTrue(detail.open(grade: grade(), context: context()))
+        let first = try XCTUnwrap(detail.route)
+        detail.markOpen(id: first.id)
+        // A cancelled interactive return does not remove the navigation item.
+        XCTAssertEqual(detail.route?.id, first.id)
+        XCTAssertEqual(detail.phase, .open)
+        detail.navigationDidDismiss(id: first.id)
+        XCTAssertNil(detail.route)
+        XCTAssertTrue(detail.open(grade: grade(id: 5), context: context(gradeID: 5)))
+        let second = try XCTUnwrap(detail.route)
+        detail.navigationDidDismiss(id: first.id)
+        XCTAssertEqual(detail.route?.id, second.id)
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(Set([first, second]).count, 2)
+    }
+
+    @MainActor
+    func testValidRouteSurvivesRevalidationUntilIdentityChanges() throws {
+        let detail = GradeDetailCoordinator()
+        XCTAssertTrue(detail.open(grade: grade(), context: context()))
+        let id = try XCTUnwrap(detail.route?.id)
+        detail.markOpen(id: id)
+        detail.invalidate(owner: "user:alice", authenticationRevision: 3,
+                          termID: 8, grade: grade())
+        XCTAssertEqual(detail.route?.id, id)
+        XCTAssertFalse(detail.open(grade: grade(), context: context()))
+        detail.invalidate(owner: "user:alice", authenticationRevision: 4,
+                          termID: 8, grade: grade())
+        XCTAssertNil(detail.route)
+    }
+
+    @MainActor
     func testClearingAnIdleCoordinatorDoesNotPublishAnotherStateChange() throws {
         let detail = GradeDetailCoordinator()
         XCTAssertFalse(detail.clear())

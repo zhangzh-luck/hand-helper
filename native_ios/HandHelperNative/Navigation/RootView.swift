@@ -116,14 +116,11 @@ struct RootView: View {
         .onChange(of: avatarPreviewCoordinator.nativeRoute?.id) { oldID, newID in
             if newID == nil, let oldID, avatarPreview?.id == oldID { clearAvatarPreview() }
         }
-        .onChange(of: state.selectedTab) { oldTab, tab in
+        .onChange(of: state.selectedTab) { _, tab in
             if tab != .today { clearAvatarPreview() }
             if tab != .today { scheduleEditor.clear() }
             if tab != .timetable { timetableDetail.clear() }
             if tab != .timetable { manualCourseEditor.clear() }
-            // AnalysisView owns the active-analysis exit cleanup. Avoid publishing the
-            // same clear twice during one tab transition.
-            if oldTab != .analysis, tab != .analysis { gradeDetail.clear() }
             deleteConfirmation.clear()
         }
         .onChange(of: state.entry) { _, entry in
@@ -178,7 +175,6 @@ struct RootView: View {
             syncLiveActivities(reason: "scene_\(phase)")
             if phase != .active {
                 timetableDetail.clear()
-                gradeDetail.clear()
             }
         }
         .onChange(of: state.liveActivitiesEnabled) { _, _ in syncLiveActivities(reason: "app_switch") }

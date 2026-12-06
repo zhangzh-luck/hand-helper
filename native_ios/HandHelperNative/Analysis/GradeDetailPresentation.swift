@@ -8,10 +8,13 @@ struct GradeDetailContext: Equatable {
     let gradeID: Int
 }
 
-struct GradeDetailRoute: Identifiable {
+struct GradeDetailRoute: Identifiable, Hashable {
     let id = UUID()
     let grade: GradeRecord
     let context: GradeDetailContext
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 enum GradeDetailPhase: Equatable { case idle, opening, open, closing }
@@ -77,6 +80,12 @@ final class GradeDetailCoordinator: ObservableObject {
 
     func finish(id: UUID) {
         guard route?.id == id, phase == .closing else { return }
+        clear()
+    }
+
+    /// Called only when the navigation binding reports a completed removal.
+    func navigationDidDismiss(id: UUID) {
+        guard route?.id == id else { return }
         clear()
     }
 
