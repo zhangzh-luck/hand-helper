@@ -222,6 +222,17 @@ final class ProfileTests: XCTestCase {
         XCTAssertNil(ProfileDraftState.candidate(original: saved, name: "原名称", avatar: nil).avatarData)
     }
 
+    func testIndependentProfileUpdatesPreserveLatestOtherField() {
+        let latest = LocalProfile(displayName: "最新名称", avatarData: Data([2]))
+        let renamed = ProfileDraftState.updatingName("新名称", in: latest)
+        XCTAssertEqual(renamed.displayName, "新名称")
+        XCTAssertEqual(renamed.avatarData, Data([2]))
+        let avatarUpdated = ProfileDraftState.updatingAvatar(Data([3]), in: latest)
+        XCTAssertEqual(avatarUpdated.displayName, "最新名称")
+        XCTAssertEqual(avatarUpdated.avatarData, Data([3]))
+        XCTAssertNil(ProfileDraftState.updatingAvatar(nil, in: latest).avatarData)
+    }
+
     func testAccountLogoutConfirmationWarnsAboutUnsavedProfileChanges() {
         XCTAssertEqual(AccountSettingsAlert.logout(hasUnsavedChanges: true).title, "退出当前账号？")
         XCTAssertTrue(AccountSettingsAlert.logout(hasUnsavedChanges: true).message

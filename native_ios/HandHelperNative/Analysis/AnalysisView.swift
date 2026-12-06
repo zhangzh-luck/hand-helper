@@ -27,11 +27,9 @@ enum GradeCardLayout {
 }
 
 private struct AnalysisTopScrollEdge: ViewModifier {
-    let useAutomatic: Bool
-
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(useAutomatic ? .automatic : .soft, for: .top)
+            content.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             content
         }
@@ -51,7 +49,6 @@ struct AnalysisView: View {
     @State private var deleteTermID: Int?
     @State private var wallpaperImage: UIImage?
     @State private var viewportSize: CGSize = .zero
-    @State private var useAutomaticScrollEdge = false
     @Namespace private var gradeZoomNamespace
     @State private var presentedGrade: GradeDetailRoute?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -149,7 +146,7 @@ struct AnalysisView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 32)
                 }
-                .modifier(AnalysisTopScrollEdge(useAutomatic: useAutomaticScrollEdge))
+                .modifier(AnalysisTopScrollEdge())
             }
             .onGeometryChange(for: CGSize.self) { proxy in
                 UIDevice.current.userInterfaceIdiom == .pad ? proxy.size : .zero
@@ -265,7 +262,7 @@ struct AnalysisView: View {
                 .frame(maxWidth: 1060)
                 .frame(maxWidth: .infinity)
         }
-        .modifier(AnalysisTopScrollEdge(useAutomatic: useAutomaticScrollEdge))
+        .modifier(AnalysisTopScrollEdge())
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("成绩详情")
         .navigationBarTitleDisplayMode(.inline)
@@ -342,10 +339,6 @@ struct AnalysisView: View {
             }
             .disabled(model.selectedData?.grades.isEmpty != false || model.offline ||
                       model.deleting || model.refreshing || model.analyzing || !state.canAccessPrivateData)
-            if #available(iOS 26.0, *) {
-                Divider()
-                Toggle("滚动边缘自动样式（B）", isOn: $useAutomaticScrollEdge)
-            }
         } label: {
             Image(systemName: "ellipsis")
         }

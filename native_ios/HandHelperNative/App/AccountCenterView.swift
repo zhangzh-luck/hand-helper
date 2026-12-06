@@ -1,0 +1,312 @@
+import SwiftUI
+import PhotosUI
+import UIKit
+import CoreImage
+
+private struct AvatarEditorRoute: Identifiable {
+    let id = UUID()
+    let revision: Int
+    let initialAvatar: Data?
+}
+
+@MainActor
+struct ProfileView: View {
+    @ObservedObject var state: AppState
+    let revision: Int
+    let presentation: ProfilePresentation
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.settingsNavigator) private var settingsNavigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var avatarNamespace
+    @State private var avatarRoute: AvatarEditorRoute?
+    @State private var showNameEditor = false
+    @State private var showLogout = false
+    @State private var logoutRequested = false
+
+    init(state: AppState, revision: Int, presentation: ProfilePresentation = .sheet) {
+        self.state = state
+        self.revision = revision
+        self.presentation = presentation
+    }
+
+    var body: some View {
+        Group {
+            if presentation == .sheet { NavigationStack { content } }
+            else { content }
+        }
+        .fullScreenCover(item: $avatarRoute) { route in
+            avatarDestination(route)
+        }
+        .sheet(isPresented: $showNameEditor) {
+            AccountNameEditor(state: state, revision: revision)
+        }
+        .alert("退出当前账号？", isPresented: $showLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                guard !logoutRequested,
+                      (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+                logoutRequested = true
+                Task { await state.logout() }
+            }
+        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
+        .onChange(of: state.authenticationRevision) { _, current in
+            guard current != revision else { return }
+            avatarRoute = nil
+            showNameEditor = false
+            if presentation == .navigation, let settingsNavigator { settingsNavigator.pop() }
+            else { dismiss() }
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                avatarButton.padding(.top, 32)
+                Button { showNameEditor = true } label: {
+                    Text(state.currentProfile.resolvedDisplayName)
+                        .font(.title.bold())
+                        .multilineTextAlignment(.center)
+                        .overlay(alignment: .trailing) {
+                            Image(systemName: "pencil")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                                .offset(x: 24).accessibilityHidden(true)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("编辑名称，\(state.currentProfile.resolvedDisplayName)")
+                .padding(.horizontal, 32).padding(.top, 16)
+                if let profileError = state.profileError {
+                    Text(profileError).font(.footnote).foregroundStyle(.red)
+                        .multilineTextAlignment(.center).padding(.horizontal, 24).padding(.top, 12)
+                }
+                Button(role: .destructive) {
+                    guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+                    showLogout = true
+                } label: {
+                    Text("退出登录").frame(maxWidth: .infinity, minHeight: 52)
+                }
+                .disabled(logoutRequested)
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 20).padding(.top, 40)
+            }
+            .frame(maxWidth: 600).frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("账户设置").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if presentation == .sheet {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var avatarButton: some View {
+        let button = Button {
+            guard avatarRoute == nil, !showNameEditor,
+                  (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+            avatarRoute = AvatarEditorRoute(revision: revision, initialAvatar: state.currentProfile.avatarData)
+        } label: {
+            AccountAvatar(data: state.currentProfile.avatarData).frame(width: 112, height: 112)
+        }
+        .buttonStyle(.plain).accessibilityLabel("编辑头像")
+        if #available(iOS 18.0, *) {
+            button.matchedTransitionSource(id: "account.avatar", in: avatarNamespace)
+        } else { button }
+    }
+
+    @ViewBuilder private func avatarDestination(_ route: AvatarEditorRoute) -> some View {
+        let editor = AccountAvatarEditor(state: state, route: route)
+        if #available(iOS 18.0, *), !reduceMotion {
+            editor.navigationTransition(.zoom(sourceID: "account.avatar", in: avatarNamespace))
+        } else { editor }
+    }
+}
+
+private struct AccountAvatar: View {
+    let data: Data?
+    var body: some View {
+        Group {
+            if let data, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "person.crop.circle.fill").resizable().scaledToFit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .tertiarySystemFill)).clipShape(Circle())
+    }
+}
+
+@MainActor
+private struct AccountNameEditor: View {
+    @ObservedObject var state: AppState
+    let revision: Int
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var error: String?
+    init(state: AppState, revision: Int) {
+        self.state = state; self.revision = revision
+        _name = State(initialValue: state.currentProfile.resolvedDisplayName)
+    }
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSave: Bool {
+        !trimmed.isEmpty && trimmed.utf16.count <= 64 && trimmed != state.currentProfile.resolvedDisplayName
+    }
+    var body: some View {
+        NavigationStack {
+            Form { TextField("显示名称", text: $name).textContentType(.nickname).autocorrectionDisabled() }
+                .navigationTitle("编辑名称").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("确认") { save() }.disabled(!canSave)
+                    }
+                }
+        }
+        .alert("保存失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("确定", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+    private func save() {
+        guard canSave else { return }
+        do {
+            _ = try state.requireCurrentAccount(revision: revision)
+            let latest = ProfileDraftState.updatingName(trimmed, in: state.currentProfile)
+            try state.saveLocalProfile(latest, revision: revision)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+@MainActor
+private struct AccountAvatarEditor: View {
+    @ObservedObject var state: AppState
+    let route: AvatarEditorRoute
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Data?
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var cropSource: Data?
+    @State private var showCrop = false
+    @State private var busy = false
+    @State private var error: String?
+    @State private var background = Color(white: 0.72)
+    @State private var foreground = Color.black
+    @State private var generation = 0
+    init(state: AppState, route: AvatarEditorRoute) {
+        self.state = state; self.route = route
+        _draft = State(initialValue: route.initialAvatar)
+    }
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                background.ignoresSafeArea()
+                ScrollView {
+                    VStack(spacing: 24) {
+                        ZStack(alignment: .topTrailing) {
+                            AccountAvatar(data: draft)
+                                .frame(width: max(0, min(geometry.size.width - 64, 300)),
+                                       height: max(0, min(geometry.size.width - 64, 300)))
+                            if draft != nil {
+                                Button { draft = nil } label: {
+                                    Image(systemName: "minus.circle.fill").font(.title2)
+                                        .symbolRenderingMode(.palette).foregroundStyle(foreground, background)
+                                }
+                                .accessibilityLabel("移除头像")
+                            }
+                        }
+                        Button("自定义") { cropSource = draft; showCrop = draft != nil }
+                            .disabled(draft == nil || busy)
+                        PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                            Label("从相册选择", systemImage: "photo")
+                        }.disabled(busy)
+                        if busy { ProgressView() }
+                    }
+                    .foregroundStyle(foreground)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 80).padding(.bottom, 32)
+                }
+                .overlay(alignment: .top) {
+                    HStack {
+                        control("xmark", label: "取消") {
+                            generation += 1
+                            dismiss()
+                        }
+                        Spacer()
+                        control("checkmark", label: "确认") { save() }.disabled(busy)
+                    }.padding(.horizontal, 16).padding(.top, 8)
+                }
+            }
+        }
+        .interactiveDismissDisabled(true)
+        .onAppear { updateColor() }
+        .onChange(of: draft) { _, _ in updateColor() }
+        .onChange(of: selectedPhoto) { _, item in selectPhoto(item) }
+        .sheet(isPresented: $showCrop) {
+            if let cropSource {
+                AvatarCropView(source: cropSource, circularPreview: true) { cropped in
+                    guard (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
+                    draft = cropped; showCrop = false
+                }
+            }
+        }
+        .alert("头像操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("确定", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+    @ViewBuilder private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        let button = Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+        }.foregroundStyle(foreground).accessibilityLabel(label)
+        if #available(iOS 26.0, *) { button.buttonStyle(.glass).buttonBorderShape(.circle) }
+        else { button.buttonStyle(.plain).background(foreground.opacity(0.15), in: Circle()) }
+    }
+    private func save() {
+        guard !busy else { return }
+        do {
+            _ = try state.requireCurrentAccount(revision: route.revision)
+            let latest = ProfileDraftState.updatingAvatar(draft, in: state.currentProfile)
+            try state.saveLocalProfile(latest, revision: route.revision)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+    private func selectPhoto(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        generation += 1
+        let token = generation
+        busy = true
+        Task {
+            defer { if token == generation { busy = false; selectedPhoto = nil } }
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else { return }
+                let prepared = try await AvatarImageProcessor.prepare(data)
+                guard token == generation else { return }
+                _ = try state.requireCurrentAccount(revision: route.revision)
+                cropSource = prepared; showCrop = true
+            } catch {
+                guard token == generation, (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+    private func updateColor() {
+        guard let draft, let image = UIImage(data: draft), let ci = CIImage(image: image),
+              let filter = CIFilter(name: "CIAreaAverage") else {
+            background = Color(white: 0.72); foreground = .black; return
+        }
+        filter.setValue(ci, forKey: kCIInputImageKey)
+        filter.setValue(CIVector(cgRect: ci.extent), forKey: kCIInputExtentKey)
+        guard let output = filter.outputImage else { return }
+        var pixel: [UInt8] = [0, 0, 0, 0]
+        CIContext(options: [.workingColorSpace: NSNull()]).render(output, toBitmap: &pixel, rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        let r = Double(pixel[0]) / 255, g = Double(pixel[1]) / 255, b = Double(pixel[2]) / 255
+        background = Color(red: r, green: g, blue: b)
+        func linear(_ value: Double) -> Double {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        foreground = luminance > 0.179 ? .black : .white
+    }
+}

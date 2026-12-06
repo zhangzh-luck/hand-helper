@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 struct AvatarCropView: View {
     let source: Data
+    let circularPreview: Bool
     let onUse: (Data) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
@@ -13,6 +14,12 @@ struct AvatarCropView: View {
     @State private var viewportSide: CGFloat = 1
     @State private var processing = false
     @State private var errorMessage: String?
+
+    init(source: Data, circularPreview: Bool = false, onUse: @escaping (Data) -> Void) {
+        self.source = source
+        self.circularPreview = circularPreview
+        self.onUse = onUse
+    }
 
     var body: some View {
         NavigationStack {
@@ -27,11 +34,14 @@ struct AvatarCropView: View {
                             .scaleEffect(zoom)
                             .offset(offset)
                             .frame(width: side, height: side)
-                            .clipped()
+                            .clipShape(circularPreview ? AnyShape(Circle()) : AnyShape(Rectangle()))
                             .contentShape(Rectangle())
                             .simultaneousGesture(dragGesture(image: image, side: side))
                             .simultaneousGesture(magnificationGesture(image: image, side: side))
-                            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.secondary, lineWidth: 1))
+                            .overlay {
+                                if circularPreview { Circle().strokeBorder(.secondary, lineWidth: 1) }
+                                else { RoundedRectangle(cornerRadius: 18).strokeBorder(.secondary, lineWidth: 1) }
+                            }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .onAppear { viewportSide = side }
                             .onChange(of: side) { _, newSide in
@@ -42,7 +52,7 @@ struct AvatarCropView: View {
                     }
                     .aspectRatio(1, contentMode: .fit)
                     .frame(maxWidth: 600)
-                    Text("拖动或双指缩放，调整正方形头像范围")
+                    Text(circularPreview ? "拖动或双指缩放，调整圆形头像范围" : "拖动或双指缩放，调整正方形头像范围")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
