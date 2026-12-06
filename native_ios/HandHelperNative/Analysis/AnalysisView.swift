@@ -181,15 +181,7 @@ struct AnalysisView: View {
             .onChange(of: gradeDetail.route?.id) { _, id in
                 if id == nil { presentedGrade = nil }
             }
-            .navigationDestination(item: gradeNavigationBinding) { route in
-                if #available(iOS 18.0, *), !reduceMotion {
-                    gradeDestination(route)
-                        .navigationTransition(.zoom(sourceID: GradeZoomSourceID(grade: route.grade),
-                                                    in: gradeZoomNamespace))
-                } else {
-                    gradeDestination(route)
-                }
-            }
+            .navigationDestination(item: gradeNavigationBinding, destination: gradeNavigationDestination)
             .sheet(item: $reportRoute) { route in
                 GradeAIReportView(analysis: route.analysis, origin: route.origin) {
                     reportRoute = nil
@@ -233,6 +225,17 @@ struct AnalysisView: View {
                 gradeDetail.navigationDidDismiss(id: previousID)
             }
         })
+    }
+
+    @ViewBuilder
+    private func gradeNavigationDestination(_ route: GradeDetailRoute) -> some View {
+        if #available(iOS 18.0, *), !reduceMotion {
+            gradeDestination(route)
+                .navigationTransition(.zoom(sourceID: GradeZoomSourceID(grade: route.grade),
+                                            in: gradeZoomNamespace))
+        } else {
+            gradeDestination(route)
+        }
     }
 
     private func gradeDestination(_ route: GradeDetailRoute) -> some View {
