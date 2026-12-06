@@ -99,7 +99,7 @@ struct AnalysisView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                     #if GRADE_ZOOM_PROTOTYPE
-                    GradeZoomPrototypeView()
+                    GradeZoomPrototypeView(state: state)
                     #endif
                     Text("成绩分析")
                         .font(.largeTitle.bold())
