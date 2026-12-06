@@ -26,6 +26,16 @@ enum GradeCardLayout {
     }
 }
 
+private struct AnalysisTopScrollEdge: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor
 struct AnalysisView: View {
     @ObservedObject private var state: AppState
@@ -115,6 +125,7 @@ struct AnalysisView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 32)
                 }
+                .modifier(AnalysisTopScrollEdge())
             }
             .onGeometryChange(for: CGSize.self) { proxy in
                 UIDevice.current.userInterfaceIdiom == .pad ? proxy.size : .zero
