@@ -1,0 +1,96 @@
+name: Scroll Edge Prototype (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/life-c1-verification
+    paths:
+      - '.github/workflows/scroll-edge-prototype.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prototype:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: native_ios
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          test -d /Applications/Xcode_26.1.1.app/Contents/Developer
+          sudo xcode-select -s /Applications/Xcode_26.1.1.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install pinned XcodeGen
+        run: |
+          git init --quiet .tools/XcodeGen
+          git -C .tools/XcodeGen remote add origin https://github.com/yonaskolb/XcodeGen.git
+          git -C .tools/XcodeGen fetch --quiet --depth 1 origin refs/tags/2.44.1:refs/tags/2.44.1
+          git -C .tools/XcodeGen checkout --quiet --detach refs/tags/2.44.1
+          test "$(git -C .tools/XcodeGen rev-parse HEAD)" = 21ac9944b0ab546a07422dbed86f33dd2ebd76f8
+          swift build --package-path .tools/XcodeGen --configuration release
+          echo "XCODEGEN=$PWD/.tools/XcodeGen/.build/release/xcodegen" >> "$GITHUB_ENV"
+
+      - name: Configure isolated prototype project
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('project.yml')
+          s = p.read_text()
+          old = 'com.zhangzh.hangassistant.native.dev'
+          new = 'com.zhangzh.hangassistant.scrolledge'
+          assert s.count(old) >= 3
+          s = s.replace(old, new)
+          old_name = 'INFOPLIST_KEY_CFBundleDisplayName: 航的助手'
+          assert s.count(old_name) == 1
+          s = s.replace(old_name, 'INFOPLIST_KEY_CFBundleDisplayName: 滚动边缘测试')
+          old_scheme = 'CFBundleURLSchemes: [handhelper]'
+          assert s.count(old_scheme) == 1
+          s = s.replace(old_scheme, 'CFBundleURLSchemes: [handhelper-scrolledge]')
+          marker = 'PRODUCT_BUNDLE_IDENTIFIER: com.zhangzh.hangassistant.scrolledge\n'
+          assert s.count(marker) == 1
+          s = s.replace(marker, marker + '        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCROLL_EDGE_PROTOTYPE"\n', 1)
+          p.write_text(s)
+          for f in ('HandHelperNative/HandHelperNative.entitlements', 'HandHelperLiveActivityWidget/HandHelperLiveActivityWidget.entitlements'):
+              Path(f).write_text('<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict/></plist>')
+          PY
+          "$XCODEGEN" generate --spec project.yml
+          grep -F 'ScrollEdgePrototypeView.swift' HandHelperNative.xcodeproj/project.pbxproj
+          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperNative -configuration Release | grep -E 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = .*SCROLL_EDGE_PROTOTYPE'
+
+      - name: Build device Release without signing
+        run: |
+          xcodebuild build -project HandHelperNative.xcodeproj -scheme HandHelperNative \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/ScrollEdgeDerived CODE_SIGNING_ALLOWED=NO
+
+      - name: Package and verify unsigned IPA
+        run: |
+          app=build/ScrollEdgeDerived/Build/Products/Release-iphoneos/HandHelperNative.app
+          test -x "$app/HandHelperNative"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = 'com.zhangzh.hangassistant.scrolledge'
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = '滚动边缘测试'
+          extension="$app/PlugIns/HandHelperLiveActivityWidget.appex"
+          test -x "$extension/HandHelperLiveActivityWidget"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$extension/Info.plist")" = 'com.zhangzh.hangassistant.scrolledge.liveactivity'
+          mkdir -p build/scroll-edge/Payload
+          /usr/bin/ditto "$app" build/scroll-edge/Payload/HandHelperNative.app
+          (cd build/scroll-edge && /usr/bin/ditto -c -k --keepParent Payload ../ScrollEdgePrototype-unsigned.ipa)
+          /usr/bin/unzip -tqq build/ScrollEdgePrototype-unsigned.ipa
+
+      - name: Upload prototype unsigned IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ScrollEdgePrototype-unsigned
+          path: native_ios/build/ScrollEdgePrototype-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
