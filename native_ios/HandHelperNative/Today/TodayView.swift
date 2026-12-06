@@ -183,6 +183,18 @@ private struct ScheduleZoomSource: ViewModifier {
     }
 }
 
+private struct ScheduleCardZoomSource: ViewModifier {
+    let namespace: Namespace.ID
+    let scheduleID: Int
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .phone {
+            content.matchedTransitionSource(id: "today.editSchedule.\(scheduleID)", in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 private struct TodayAvatarZoomSource: ViewModifier {
     let namespace: Namespace.ID
     @ViewBuilder func body(content: Content) -> some View {
@@ -320,7 +332,8 @@ struct TodayView: View {
         .fullScreenCover(item: $scheduleCover, onDismiss: finishScheduleCover) { route in
             if #available(iOS 18.0, *), !reduceMotion {
                 scheduleFullScreen(route)
-                    .navigationTransition(.zoom(sourceID: "today.addSchedule", in: scheduleZoomNamespace))
+                    .navigationTransition(.zoom(sourceID: route.schedule.map { "today.editSchedule.\($0.id)" }
+                                                ?? "today.addSchedule", in: scheduleZoomNamespace))
             } else {
                 scheduleFullScreen(route)
             }
@@ -357,7 +370,7 @@ struct TodayView: View {
     }
 
     private func scheduleFullScreen(_ route: ScheduleEditorRoute) -> some View {
-        ScheduleEditorView(schedule: nil, now: route.now, maximumFormHeight: 0,
+        ScheduleEditorView(schedule: route.schedule, now: route.now, maximumFormHeight: 0,
                            onSave: route.onSave, onClose: {
             guard scheduleEditor.route?.id == route.id else { return }
             scheduleCover = nil
@@ -665,6 +678,7 @@ struct TodayView: View {
                                  pendingDelete = nil
                              }
                          })
+            .modifier(ScheduleCardZoomSource(namespace: scheduleZoomNamespace, scheduleID: schedule.id))
     }
 
     private var scheduleHeading: some View {
@@ -766,7 +780,7 @@ struct TodayView: View {
 
     private func presentScheduleEditor(schedule: CustomSchedule?, revision: Int) {
         guard scheduleCoverRouteID == nil, (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-        let fullScreen = schedule == nil && UIDevice.current.userInterfaceIdiom != .pad
+        let fullScreen = UIDevice.current.userInterfaceIdiom != .pad
         scheduleEditor.present(schedule: schedule, now: model.now, revision: revision, usesFullScreen: fullScreen) { id, title, date, time, endTime in
             _ = try state.requireCurrentAccount(revision: revision)
             try model.saveSchedule(id: id, title: title, date: date, time: time, endTime: endTime)

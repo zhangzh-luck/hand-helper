@@ -122,26 +122,38 @@ struct TodayAvatarFullScreenView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let targetFrame = TodayAvatarLightboxLayout.targetImageFrame(in: geometry.size)
             ZStack {
                 Color.black.ignoresSafeArea()
                 Image(uiImage: image)
-                    .resizable().aspectRatio(contentMode: .fill)
-                    .frame(width: targetFrame.width, height: targetFrame.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(.white, lineWidth: 2.5)
-                    }
-                    .position(x: targetFrame.midX, y: targetFrame.midY)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 520 : .infinity,
+                           maxHeight: UIDevice.current.userInterfaceIdiom == .pad ? 520 : .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("头像大图")
-                GlassCloseButton(accessibilityLabel: "关闭头像预览", diameter: 54,
-                                 onDarkBackground: true, action: onClose)
-                    .position(TodayAvatarLightboxLayout.closeButtonCenter(for: targetFrame))
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .overlay(alignment: .topLeading) {
+                closeButton.padding(.leading, 16).padding(.top, 8)
+            }
         }
-        .ignoresSafeArea()
+        .statusBarHidden(true)
         .accessibilityAddTraits(.isModal)
+    }
+
+    @ViewBuilder private var closeButton: some View {
+        let button = Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 16, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .foregroundStyle(.white)
+        .accessibilityLabel("关闭头像预览")
+        if #available(iOS 26.0, *) {
+            button.buttonStyle(.glass).buttonBorderShape(.circle)
+        } else {
+            button.buttonStyle(.plain)
+                .background(.white.opacity(0.18), in: Circle())
+        }
     }
 }

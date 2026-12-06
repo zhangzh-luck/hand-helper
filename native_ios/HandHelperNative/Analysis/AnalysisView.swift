@@ -262,6 +262,7 @@ struct AnalysisView: View {
                 .frame(maxWidth: 1060)
                 .frame(maxWidth: .infinity)
         }
+        .modifier(AnalysisTopScrollEdge())
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("成绩详情")
         .navigationBarTitleDisplayMode(.inline)

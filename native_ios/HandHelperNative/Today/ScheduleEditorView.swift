@@ -235,7 +235,7 @@ struct ScheduleEditorView: View {
                 if let error { Section { Text(error).foregroundStyle(.red).accessibilityIdentifier("scheduleEditorError") } }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("添加安排").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(schedule == nil ? "添加安排" : "编辑安排").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: close) { Image(systemName: "xmark") }.accessibilityLabel("取消")
