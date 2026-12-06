@@ -21,8 +21,8 @@ from app.config import get_settings
 from app.db import Base, SessionLocal, engine, get_db
 from app.db_models import AiProviderSetting, AppProfile, AcademicTerm, Course, CourseRule, CourseSession, CustomSchedule, ManualCourse, Grade, GradeAiAnalysis, PasskeyCredential, PeriodTime, TimetableNote
 from app.schemas import AiConnectionTestOut, AiModelListOut, AiModelLookupInput, AiModelSelectionInput, AiProviderSettingInput, ApiError, ApiResponse, AppProfileInput, AppProfileOut, AuthMeOut, CourseSessionOut, CustomScheduleInput, CustomScheduleOut, GradeImportConfirmInput, GradeImportItem, GradeImportPreviewOut, ManualCourseInput, ManualCourseOut, GradeOut, LoginRequest, PasskeyCredentialOut, PasskeyDeleteRequest, PasskeyRegistrationOptionsRequest, PasskeyVerificationRequest, PeriodTimeInput, PeriodTimeOut, TermOut, TermStartDateInput
-from app.ai_analysis import AiConfigurationError, AiServiceError, analyze_grades, clear_grade_ai_analyses, delete_ai_setting, list_available_models, list_grade_ai_analyses, migrate_legacy_apikey_fun_setting, refresh_saved_models, save_ai_setting, select_saved_model, setting_out, test_ai_connection
-from app.ai_jobs import AiJobConflictError, AiJobError, cancel_job, create_or_reuse_job, get_job
+from app.ai_analysis import AiConfigurationError, AiHistoryBusyError, AiServiceError, clear_grade_ai_analyses, delete_ai_setting, list_available_models, list_grade_ai_analyses, migrate_legacy_apikey_fun_setting, refresh_saved_models, save_ai_setting, select_saved_model, setting_out, test_ai_connection
+from app.ai_jobs import AiJobConflictError, AiJobError, cancel_job, create_or_reuse_job, get_job, synchronous_analysis
 from app.security import client_ip, create_session, csrf_request_is_allowed, destroy_session, find_valid_session, login_rate_limiter, verify_admin_password
 from app.passkeys import PasskeyError, authentication_options, consume_challenge, issue_challenge, owner_for, registration_options, verify_authentication, verify_registration
 from app.life import router as life_router
@@ -711,7 +711,8 @@ async def clear_ai_settings(db: AsyncSession = Depends(get_db)):
 @app.post("/api/v1/grades/ai-analysis")
 async def grade_ai_analysis(term_id: int, force_refresh: bool = False, db: AsyncSession = Depends(get_db)):
     try:
-        return response(await analyze_grades(db, term_id, force_refresh))
+        return response(await synchronous_analysis(db, owner=get_settings().admin_username,
+                                                   term_id=term_id, force_refresh=force_refresh))
     except AiConfigurationError as exc:
         raise HTTPException(422, str(exc))
     except AiServiceError as exc:
@@ -763,7 +764,10 @@ async def grade_ai_analysis_history(term_id: int | None = None, db: AsyncSession
 
 @app.delete("/api/v1/grades/ai-analyses")
 async def clear_grade_ai_analysis_history(term_id: int | None = None, db: AsyncSession = Depends(get_db)):
-    return response({"deleted": await clear_grade_ai_analyses(db, term_id)})
+    try:
+        return response({"deleted": await clear_grade_ai_analyses(db, term_id)})
+    except AiHistoryBusyError as exc:
+        raise HTTPException(409, str(exc))
 @app.post("/api/v1/grades/import-file")
 async def grades_import_preview(file: UploadFile, term_id: str | None = None, db: AsyncSession = Depends(get_db)):
     filename = file.filename or ""

@@ -448,6 +448,59 @@ def test_ai_grade_analysis_is_encrypted_and_cached(monkeypatch):
         assert client.delete("/api/v1/ai/settings", headers=headers).json()["data"]["deleted"]
 
 
+def test_sync_analysis_deletion_conflict_uses_durable_lease(monkeypatch):
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+    responses = []
+
+    async def fake_model_call(*_args, **_kwargs):
+        started.set()
+        assert await asyncio.to_thread(release.wait, 10)
+        return "模拟报告"
+
+    async def fake_model_list(*_args):
+        return ["model-a"]
+
+    monkeypatch.setattr(ai_analysis, "_post_openai_compatible", fake_model_call)
+    monkeypatch.setattr(ai_analysis, "_get_openai_compatible_models", fake_model_list)
+    with TestClient(app) as client:
+        headers = login_headers(client)
+        term_id, _ = import_test_grades(client, headers)
+        saved = client.put("/api/v1/ai/settings", headers=headers, json={
+            "provider": "测试服务", "base_url": "https://api.example.com/v1",
+            "model": "model-a", "api_key": "test-api-key-1234",
+        })
+        assert saved.status_code == 200
+        thread = threading.Thread(target=lambda: responses.append(
+            client.post(f"/api/v1/grades/ai-analysis?term_id={term_id}&force_refresh=true",
+                        headers=headers)))
+        thread.start()
+        try:
+            assert started.wait(10)
+            assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                                 headers=headers).status_code == 409
+            assert client.delete("/api/v1/grades/ai-analyses", headers=headers).status_code == 409
+            reused = client.post(f"/api/v1/grades/ai-analysis/jobs?term_id={term_id}",
+                                 headers=headers)
+            assert reused.status_code == 202
+            assert reused.json()["data"]["reused"] is True
+            assert reused.json()["data"]["status"] == "running"
+            # An unrelated term does not conflict with the in-flight model call.
+            assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id + 10000}",
+                                 headers=headers).status_code == 200
+        finally:
+            release.set()
+            thread.join(timeout=15)
+        assert not thread.is_alive()
+        assert responses[0].status_code == 200
+        assert responses[0].json()["data"]["content"] == "模拟报告"
+        assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                             headers=headers).json()["data"]["deleted"] == 1
+        assert client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"]
+
+
 def test_durable_ai_jobs_are_deduplicated_cancelable_and_persist_results(monkeypatch):
     model_calls: list[tuple[str, str]] = []
 

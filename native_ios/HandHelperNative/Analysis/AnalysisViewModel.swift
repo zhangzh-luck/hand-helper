@@ -12,6 +12,7 @@ final class AnalysisViewModel: ObservableObject {
     @Published private(set) var actionError: String?
     @Published private(set) var analyzing = false
     @Published private(set) var deleting = false
+    @Published private(set) var deletingHistory = false
     @Published private(set) var currentAnalysis: GradeAIAnalysis?
     @Published private(set) var analysisJob: GradeAIJob?
     @Published private(set) var recoveringAnalysisJob = false
@@ -92,7 +93,7 @@ final class AnalysisViewModel: ObservableObject {
     }
 
     func refresh() {
-        guard !refreshing, state.selectedTab == .analysis,
+        guard !refreshing, !deletingHistory, state.selectedTab == .analysis,
               let currentOwner = try? state.requireCurrentAccount(revision: state.authenticationRevision) else { return }
         let revision = state.authenticationRevision
         attemptedOnline = true
@@ -125,7 +126,7 @@ final class AnalysisViewModel: ObservableObject {
     }
 
     func generateAnalysis(force: Bool = false, completion: @escaping (GradeAIAnalysis) -> Void) {
-        guard !analyzing, !refreshing, !offline, let termID = selectedTermID,
+        guard !analyzing, !refreshing, !deletingHistory, !offline, let termID = selectedTermID,
               selectedData?.grades.isEmpty == false,
               let currentOwner = try? state.requireCurrentAccount(revision: state.authenticationRevision) else { return }
         let revision = state.authenticationRevision
@@ -212,6 +213,49 @@ final class AnalysisViewModel: ObservableObject {
             } catch {
                 guard isCurrent(owner: currentOwner, revision: revision, token: token) else { return }
                 actionError = error.localizedDescription
+            }
+        }
+    }
+
+    func deleteHistory(termID: Int?, expectedTermID: Int, completion: @escaping (String?) -> Void) {
+        guard !deletingHistory, selectedTermID == expectedTermID,
+              let currentOwner = try? state.requireCurrentAccount(revision: state.authenticationRevision) else {
+            completion("账号或学期已变化，请重新确认")
+            return
+        }
+        let revision = state.authenticationRevision
+        let token = generation
+        deletingHistory = true
+        refreshGeneration += 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        refreshing = false
+        Task {
+            defer { if generation == token { deletingHistory = false } }
+            do {
+                try await repository.deleteAnalysisHistory(termID: termID, owner: currentOwner, revision: revision)
+                guard isCurrent(owner: currentOwner, revision: revision, token: token) else { return }
+                generation += 1
+                stopPolling()
+                if let termID {
+                    snapshot?.byTerm[termID]?.history.removeAll()
+                    if currentAnalysis?.termID == termID { currentAnalysis = nil }
+                } else {
+                    for id in Array(snapshot?.byTerm.keys ?? Dictionary<Int, AnalysisTermData>().keys) {
+                        snapshot?.byTerm[id]?.history.removeAll()
+                    }
+                    currentAnalysis = nil
+                }
+                completion(nil)
+                deletingHistory = false
+                refresh()
+            } catch {
+                guard isCurrent(owner: currentOwner, revision: revision, token: token) else { return }
+                if case .server(status: 409, message: _)? = error as? APIError {
+                    completion("相关 AI 分析任务尚未结束，请稍后重试")
+                } else {
+                    completion(error.localizedDescription)
+                }
             }
         }
     }
@@ -402,6 +446,7 @@ final class AnalysisViewModel: ObservableObject {
         actionError = nil
         analyzing = false
         deleting = false
+        deletingHistory = false
         currentAnalysis = nil
         analysisJob = nil
         recoveringAnalysisJob = false

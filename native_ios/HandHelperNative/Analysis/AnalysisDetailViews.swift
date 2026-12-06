@@ -155,7 +155,15 @@ struct AnalysisHistoryView: View {
     let snapshot: AnalysisSnapshot?
     let selectedTermID: Int?
     let open: (GradeAIAnalysis) -> Void
+    let deleting: Bool
+    let authenticationRevision: Int
+    let clear: (Int?, Int, @escaping (String?) -> Void) -> Void
     @State private var allTerms = false
+    @State private var pendingTermID: Int?
+    @State private var pendingAllTerms = false
+    @State private var pendingRevision = -1
+    @State private var showingConfirmation = false
+    @State private var deletionError: String?
 
     var body: some View {
         List {
@@ -196,6 +204,38 @@ struct AnalysisHistoryView: View {
         }
         .navigationTitle("历史 AI 分析")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .destructive) {
+                    guard let selectedTermID else { return }
+                    pendingTermID = selectedTermID
+                    pendingAllTerms = allTerms
+                    pendingRevision = authenticationRevision
+                    showingConfirmation = true
+                } label: {
+                    Image(systemName: "trash").foregroundStyle(.red)
+                }
+                .accessibilityLabel("清除历史 AI 分析")
+                .disabled(deleting || selectedTermID == nil)
+            }
+        }
+        .confirmationDialog("清除历史 AI 分析？", isPresented: $showingConfirmation, titleVisibility: .visible) {
+            Button("清除", role: .destructive) {
+                guard let captured = pendingTermID, captured == selectedTermID,
+                      pendingRevision == authenticationRevision else {
+                    deletionError = "账号或学期已变化，请重新确认"
+                    return
+                }
+                clear(pendingAllTerms ? nil : captured, captured) { deletionError = $0 }
+            }
+        } message: {
+            Text(pendingAllTerms ? "将清除所有学期的 AI 分析报告，此操作不可撤销，不会删除课程成绩。" :
+                 "将清除本学期的 AI 分析报告，此操作不可撤销，不会删除课程成绩。")
+        }
+        .alert("清除失败", isPresented: Binding(get: { deletionError != nil },
+                                                 set: { if !$0 { deletionError = nil } })) {
+            Button("好", role: .cancel) { deletionError = nil }
+        } message: { Text(deletionError ?? "") }
     }
 }
 

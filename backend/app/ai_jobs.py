@@ -6,6 +6,7 @@ cancel a persisted task merely by going away.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from datetime import datetime, timedelta
@@ -129,6 +130,7 @@ async def create_or_reuse_job(
     term_id: int,
     force_refresh: bool,
     idempotency_key: str | None,
+    direct_worker: str | None = None,
 ) -> GradeAiJobOut:
     """Persist a task before execution and atomically deduplicate active work."""
     setting = await db.get(AiProviderSetting, 1)
@@ -216,8 +218,12 @@ async def create_or_reuse_job(
         model=setting.model,
         configuration_hash=configuration_hash,
         idempotency_key=key,
-        status="queued",
-        attempt=0,
+        status="running" if direct_worker else "queued",
+        attempt=1 if direct_worker else 0,
+        lease_owner=direct_worker,
+        lease_token=uuid.uuid().hex if direct_worker else None,
+        lease_expires_at=_now() + timedelta(seconds=LEASE_SECONDS) if direct_worker else None,
+        started_at=_now() if direct_worker else None,
     )
     db.add(job)
     try:
@@ -263,6 +269,31 @@ async def get_job(db: AsyncSession, *, owner: str, job_id: str) -> GradeAiJobOut
     if job is None:
         raise AiJobError("分析任务不存在")
     return await _job_out(db, job)
+
+
+async def synchronous_analysis(db: AsyncSession, *, owner: str, term_id: int,
+                               force_refresh: bool) -> GradeAiAnalysisOut:
+    """Run or await a durable job without holding a SQLite lock during model I/O."""
+    worker_id = "sync-" + uuid.uuid4().hex
+    job = await create_or_reuse_job(db, owner=owner, term_id=term_id,
+                                    force_refresh=force_refresh, idempotency_key=uuid.uuid4().hex,
+                                    direct_worker=worker_id)
+    job_id = job.job_id
+    if job.status == "running" and not job.reused:
+        from app import ai_analysis
+        await execute_job(db, worker_id=worker_id, job_id=job_id,
+                          model_call=ai_analysis._post_openai_compatible)
+    for _ in range(1300):
+        await db.rollback()
+        await recover_expired_leases(db)
+        current = await get_job(db, owner=owner, job_id=job_id)
+        if current.status == "succeeded" and current.analysis is not None:
+            return current.analysis.model_copy(update={"cached": job.cached})
+        if current.status in TERMINAL_STATUSES:
+            raise AiServiceError(current.error_message or "分析任务结果不可用，请稍后重试")
+        await db.rollback()
+        await asyncio.sleep(0.1)
+    raise AiServiceError("分析任务仍在处理中，请稍后查询")
 
 
 async def cancel_job(db: AsyncSession, *, owner: str, job_id: str) -> GradeAiJobOut:
@@ -365,7 +396,8 @@ async def _fail_job(
     await db.commit()
 
 
-async def execute_job(db: AsyncSession, *, worker_id: str, job_id: str) -> None:
+async def execute_job(db: AsyncSession, *, worker_id: str, job_id: str,
+                      model_call=None) -> None:
     """Execute a claimed job once.  Unknown outbound results are never retried."""
     job = await db.scalar(
         select(GradeAiJob).where(
@@ -413,7 +445,7 @@ async def execute_job(db: AsyncSession, *, worker_id: str, job_id: str) -> None:
     # model. All writes below are additionally fenced by the lease token.
     await db.rollback()
     try:
-        content = await _post_openai_compatible(
+        content = await (model_call or _post_openai_compatible)(
             endpoint,
             api_key,
             job_model,

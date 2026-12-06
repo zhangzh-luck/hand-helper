@@ -142,6 +142,31 @@ final class AnalysisDataTests: XCTestCase {
     }
 
     @MainActor
+    func testHistoryDeletionUncertainOutcomeBlocksOfflineCacheUntilRefresh() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let api = AnalysisAPIStub(responses: [
+            "/api/v1/terms": terms,
+            "/api/v1/grades?term_id=8": grades,
+            "/api/v1/grades/summary?term_id=8": summary,
+            "/api/v1/grades/ai-analyses?term_id=8": "[]"
+        ])
+        let state = await makeState(user: "alice", api: api)
+        let revision = state.authenticationRevision
+        let owner = try state.requireCurrentAccount(revision: revision)
+        let repo = AnalysisRepository(state: state, api: api, directory: folder)
+        _ = try await repo.refresh(owner: owner, revision: revision)
+        do {
+            try await repo.deleteAnalysisHistory(termID: 8, owner: owner, revision: revision)
+            XCTFail("The invalid response must not be treated as a confirmed deletion")
+        } catch {}
+        let restarted = AnalysisRepository(state: state, api: api, directory: folder)
+        XCTAssertNil(try restarted.cached(owner: owner, revision: revision))
+        _ = try await restarted.refresh(owner: owner, revision: revision)
+        XCTAssertNotNil(try restarted.cached(owner: owner, revision: revision))
+    }
+
+    @MainActor
     func testAIJobUsesIdempotencyAndPersistsAccountScopedRecoveryMetadata() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

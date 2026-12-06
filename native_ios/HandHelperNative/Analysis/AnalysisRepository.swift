@@ -11,6 +11,13 @@ protocol AnalysisRepositoryProtocol {
     func savePersistedJob(_ job: PersistedGradeAIJob, owner: String, revision: Int) throws
     func removePersistedJob(id: String, owner: String, revision: Int) throws
     func deleteGrades(termID: Int, owner: String, revision: Int) async throws
+    func deleteAnalysisHistory(termID: Int?, owner: String, revision: Int) async throws
+}
+
+extension AnalysisRepositoryProtocol {
+    func deleteAnalysisHistory(termID: Int?, owner: String, revision: Int) async throws {
+        throw APIError.invalidConfiguration
+    }
 }
 
 @MainActor
@@ -84,9 +91,11 @@ final class AnalysisRepository: AnalysisRepositoryProtocol {
 
     private var file: URL { directory.appendingPathComponent("analysis_native_snapshot_v1.json") }
     private var jobsFile: URL { directory.appendingPathComponent("analysis_native_ai_jobs_v1.json") }
+    private var historyDirtyFile: URL { directory.appendingPathComponent("analysis_native_history_dirty_v1") }
 
     func cached(owner: String, revision: Int) throws -> AnalysisSnapshot? {
         guard try state.requireCurrentAccount(revision: revision) == owner else { return nil }
+        guard !FileManager.default.fileExists(atPath: historyDirtyFile.path) else { return nil }
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         let document = try JSONDecoder().decode(CacheDocument.self, from: Data(contentsOf: file))
         guard document.version == 1, document.owner == owner,
@@ -95,6 +104,7 @@ final class AnalysisRepository: AnalysisRepositoryProtocol {
     }
 
     func refresh(owner: String, revision: Int) async throws -> AnalysisSnapshot {
+        try Task.checkCancellation()
         guard try state.requireCurrentAccount(revision: revision) == owner else {
             throw APIError.unauthorized(message: "账号已变化")
         }
@@ -115,8 +125,11 @@ final class AnalysisRepository: AnalysisRepositoryProtocol {
         guard try state.requireCurrentAccount(revision: revision) == owner else {
             throw APIError.unauthorized(message: "账号已变化")
         }
+        try Task.checkCancellation()
         let snapshot = AnalysisSnapshot(terms: terms, byTerm: byTerm, savedAt: Date())
         try save(snapshot, owner: owner)
+        // A dirty marker is removed only after a fresh server snapshot is saved.
+        try? FileManager.default.removeItem(at: historyDirtyFile)
         return snapshot
     }
 
@@ -185,6 +198,28 @@ final class AnalysisRepository: AnalysisRepositoryProtocol {
         }
     }
 
+    func deleteAnalysisHistory(termID: Int?, owner: String, revision: Int) async throws {
+        guard try state.requireCurrentAccount(revision: revision) == owner else {
+            throw APIError.unauthorized(message: "账号已变化")
+        }
+        // Persist the fail-closed marker before sending a request whose outcome
+        // could be unknown after a disconnect or process termination.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("dirty".utf8).write(to: historyDirtyFile, options: .atomic)
+        let path = "/api/v1/grades/ai-analyses" + (termID.map { "?term_id=\($0)" } ?? "")
+        let _: AnalysisHistoryDeletionResult = try await api.request("DELETE", path: path, body: nil,
+                                                            preserveSessionOnPasswordError: false)
+        if let document = try? JSONDecoder().decode(CacheDocument.self, from: Data(contentsOf: file)),
+           document.version == 1, document.owner == owner, document.baseURL == baseURL.absoluteString {
+            var snapshot = document.snapshot
+            for id in Array(snapshot.byTerm.keys) where termID == nil || termID == id {
+                snapshot.byTerm[id]?.history.removeAll()
+            }
+            do { try save(snapshot, owner: owner) }
+            catch { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
     private func save(_ snapshot: AnalysisSnapshot, owner: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let document = CacheDocument(version: 1, owner: owner,
@@ -206,4 +241,8 @@ final class AnalysisRepository: AnalysisRepositoryProtocol {
 private struct GradeDeletionResult: Decodable {
     let termID: Int
     enum CodingKeys: String, CodingKey { case termID = "term_id" }
+}
+
+private struct AnalysisHistoryDeletionResult: Decodable {
+    let deleted: Int
 }

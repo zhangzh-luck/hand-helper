@@ -10,11 +10,11 @@ from urllib.parse import urlparse
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.db_models import AiProviderSetting, Grade, GradeAiAnalysis
+from app.db_models import AiProviderSetting, Grade, GradeAiAnalysis, GradeAiJob
 from app.schemas import AiModelLookupInput, AiModelSelectionInput, AiProviderSettingInput, AiProviderSettingOut, GradeAiAnalysisHistoryOut, GradeAiAnalysisOut
 
 
@@ -26,6 +26,10 @@ class AiServiceError(RuntimeError):
     def __init__(self, message: str, *, code: str = "UPSTREAM_ERROR") -> None:
         super().__init__(message)
         self.code = code
+
+
+class AiHistoryBusyError(RuntimeError):
+    pass
 
 
 LEGACY_APIKEY_FUN_PROVIDER = "APIKEY.FUN"
@@ -441,6 +445,24 @@ async def list_grade_ai_analyses(db: AsyncSession, term_id: int | None = None) -
 
 async def clear_grade_ai_analyses(db: AsyncSession, term_id: int | None = None) -> int:
     """Clear generated analysis text only; grades and model configuration stay untouched."""
+    if not db.bind or db.bind.dialect.name != "sqlite":
+        raise RuntimeError("AI history deletion requires SQLite transaction protection")
+    await db.execute(text("BEGIN IMMEDIATE"))
+    expired = update(GradeAiJob).where(
+        GradeAiJob.status == "running", GradeAiJob.lease_expires_at.is_not(None),
+        GradeAiJob.lease_expires_at < datetime.utcnow())
+    if term_id is not None:
+        expired = expired.where(GradeAiJob.term_id == term_id)
+    await db.execute(expired.values(
+        status="unknown", finished_at=datetime.utcnow(), lease_expires_at=None,
+        lease_owner=None, lease_token=None, error_code="WORKER_LEASE_EXPIRED",
+        error_message="工作进程在上游结果确认前失联；为避免重复计费，未自动重试。"))
+    active = select(GradeAiJob.id).where(GradeAiJob.status.in_(("queued", "running")))
+    if term_id is not None:
+        active = active.where(GradeAiJob.term_id == term_id)
+    if await db.scalar(active.limit(1)) is not None:
+        await db.rollback()
+        raise AiHistoryBusyError("相关 AI 分析任务尚未结束，请稍后重试")
     statement = delete(GradeAiAnalysis)
     if term_id is not None:
         statement = statement.where(GradeAiAnalysis.term_id == term_id)

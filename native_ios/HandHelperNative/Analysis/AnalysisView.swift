@@ -470,9 +470,14 @@ struct AnalysisView: View {
     }
 
     private var analysisHistory: some View {
-        AnalysisHistoryView(snapshot: model.snapshot, selectedTermID: model.selectedTermID) { result in
-            showReport(result, origin: .history)
-        }
+        AnalysisHistoryView(snapshot: model.snapshot, selectedTermID: model.selectedTermID,
+                            open: { showReport($0, origin: .history) },
+                            deleting: model.deletingHistory,
+                            authenticationRevision: state.authenticationRevision,
+                            clear: { termID, expectedTermID, completion in
+                                model.deleteHistory(termID: termID, expectedTermID: expectedTermID,
+                                                    completion: completion)
+                            })
     }
 
     private var gradesSection: some View {
