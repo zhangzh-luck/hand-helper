@@ -142,6 +142,24 @@ final class AnalysisDataTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedHistoryMarkerPreventsDeleteRequest() async throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let blocked = parent.appendingPathComponent("not-a-directory")
+        try Data("file".utf8).write(to: blocked)
+        let api = AnalysisAPIStub(responses: [:])
+        let state = await makeState(user: "alice", api: api)
+        let owner = try state.requireCurrentAccount(revision: state.authenticationRevision)
+        let repo = AnalysisRepository(state: state, api: api, directory: blocked)
+        do {
+            try await repo.deleteAnalysisHistory(termID: 8, owner: owner, revision: state.authenticationRevision)
+            XCTFail("Deletion must not be sent if the marker cannot be persisted")
+        } catch {}
+        XCTAssertFalse(api.paths.contains { $0.contains("#DELETE") })
+    }
+
+    @MainActor
     func testHistoryDeletionUncertainOutcomeBlocksOfflineCacheUntilRefresh() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

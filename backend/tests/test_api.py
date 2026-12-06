@@ -697,3 +697,144 @@ def test_ai_worker_marks_expired_running_lease_unknown():
 
     asyncio.run(create_expired())
     asyncio.run(assert_recovered())
+
+
+def test_expired_sync_lease_cannot_write_after_history_deletion(monkeypatch):
+    import threading
+    from sqlalchemy import select, update
+
+    entered = threading.Event()
+    release = threading.Event()
+    responses = []
+
+    async def fake_model_call(*_args, **_kwargs):
+        entered.set()
+        assert await asyncio.to_thread(release.wait, 10)
+        return "不应保存的过期结果"
+
+    async def fake_model_list(*_args):
+        return ["model-a"]
+
+    monkeypatch.setattr(ai_analysis, "_post_openai_compatible", fake_model_call)
+    monkeypatch.setattr(ai_analysis, "_get_openai_compatible_models", fake_model_list)
+    with TestClient(app) as client:
+        headers = login_headers(client)
+        term_id, _ = import_test_grades(client, headers)
+        assert client.put("/api/v1/ai/settings", headers=headers, json={
+            "provider": "测试服务", "base_url": "https://api.example.com/v1",
+            "model": "model-a", "api_key": "test-api-key-1234",
+        }).status_code == 200
+        thread = threading.Thread(target=lambda: responses.append(client.post(
+            f"/api/v1/grades/ai-analysis?term_id={term_id}&force_refresh=true", headers=headers)))
+        thread.start()
+        try:
+            assert entered.wait(10)
+
+            async def expire():
+                async with SessionLocal() as db:
+                    await db.execute(update(GradeAiJob).where(
+                        GradeAiJob.term_id == term_id, GradeAiJob.status == "running"
+                    ).values(lease_expires_at=datetime.utcnow() - timedelta(seconds=1)))
+                    await db.commit()
+
+            asyncio.run(expire())
+            assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                                 headers=headers).status_code == 200
+        finally:
+            release.set()
+            thread.join(timeout=15)
+        assert not thread.is_alive()
+        assert responses[0].status_code == 422
+        assert client.get(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                          headers=headers).json()["data"] == []
+
+        async def check():
+            async with SessionLocal() as db:
+                job = await db.scalar(select(GradeAiJob).where(
+                    GradeAiJob.term_id == term_id, GradeAiJob.error_code == "WORKER_LEASE_EXPIRED"))
+                assert job is not None and job.status == "unknown"
+        asyncio.run(check())
+
+
+def test_sync_model_failure_preserves_error_contract_and_allows_deletion(monkeypatch):
+    async def fail_model(*_args, **_kwargs):
+        raise ai_analysis.AiServiceError("模拟模型失败")
+
+    async def fake_model_list(*_args):
+        return ["model-a"]
+
+    monkeypatch.setattr(ai_analysis, "_post_openai_compatible", fail_model)
+    monkeypatch.setattr(ai_analysis, "_get_openai_compatible_models", fake_model_list)
+    with TestClient(app) as client:
+        headers = login_headers(client)
+        term_id, _ = import_test_grades(client, headers)
+        assert client.put("/api/v1/ai/settings", headers=headers, json={
+            "provider": "测试服务", "base_url": "https://api.example.com/v1",
+            "model": "model-a", "api_key": "test-api-key-1234",
+        }).status_code == 200
+        failed = client.post(f"/api/v1/grades/ai-analysis?term_id={term_id}&force_refresh=true",
+                             headers=headers)
+        assert failed.status_code == 422
+        assert "模拟模型失败" in failed.json()["error"]["message"]
+        assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                             headers=headers).status_code == 200
+        assert client.get(f"/api/v1/grades?term_id={term_id}", headers=headers).json()["data"]
+
+
+def test_cancelled_sync_request_lease_recovers_without_duplicate_call(monkeypatch):
+    from sqlalchemy import select, update
+
+    async def fake_model_list(*_args):
+        return ["model-a"]
+
+    monkeypatch.setattr(ai_analysis, "_get_openai_compatible_models", fake_model_list)
+    with TestClient(app) as client:
+        headers = login_headers(client)
+        term_id, _ = import_test_grades(client, headers)
+        assert client.put("/api/v1/ai/settings", headers=headers, json={
+            "provider": "测试服务", "base_url": "https://api.example.com/v1",
+            "model": "model-a", "api_key": "test-api-key-1234",
+        }).status_code == 200
+
+        async def exercise():
+            entered = asyncio.Event()
+            calls = 0
+
+            async def stalled(*_args, **_kwargs):
+                nonlocal calls
+                calls += 1
+                entered.set()
+                await asyncio.Event().wait()
+
+            monkeypatch.setattr(ai_analysis, "_post_openai_compatible", stalled)
+
+            async def request():
+                async with SessionLocal() as db:
+                    return await ai_jobs.synchronous_analysis(
+                        db, owner=TEST_ADMIN_USERNAME, term_id=term_id, force_refresh=True)
+
+            task = asyncio.create_task(request())
+            await asyncio.wait_for(entered.wait(), 10)
+            task.cancel()
+            try:
+                await task
+                assert False, "cancelled request must propagate cancellation"
+            except asyncio.CancelledError:
+                pass
+            async with SessionLocal() as db:
+                row = await db.scalar(select(GradeAiJob).where(
+                    GradeAiJob.term_id == term_id, GradeAiJob.status == "running"))
+                assert row is not None
+                job_id = row.job_id
+                await db.execute(update(GradeAiJob).where(GradeAiJob.job_id == job_id).values(
+                    lease_expires_at=datetime.utcnow() - timedelta(seconds=1)))
+                await db.commit()
+            async with SessionLocal() as db:
+                assert await ai_jobs.recover_expired_leases(db) >= 1
+                result = await ai_jobs.get_job(db, owner=TEST_ADMIN_USERNAME, job_id=job_id)
+                assert result.status == "unknown"
+            assert calls == 1
+
+        asyncio.run(exercise())
+        assert client.delete(f"/api/v1/grades/ai-analyses?term_id={term_id}",
+                             headers=headers).status_code == 200
