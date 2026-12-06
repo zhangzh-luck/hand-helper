@@ -221,7 +221,7 @@ async def create_or_reuse_job(
         status="running" if direct_worker else "queued",
         attempt=1 if direct_worker else 0,
         lease_owner=direct_worker,
-        lease_token=uuid.uuid().hex if direct_worker else None,
+        lease_token=uuid.uuid4().hex if direct_worker else None,
         lease_expires_at=_now() + timedelta(seconds=LEASE_SECONDS) if direct_worker else None,
         started_at=_now() if direct_worker else None,
     )
