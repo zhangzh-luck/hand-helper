@@ -32,6 +32,7 @@ private struct GradeZoomPrototypePage: View {
     ]
     @Namespace private var namespace
     @State private var mode: Mode = .modal
+    @State private var hideDetailTabBar = true
     @State private var modalSample: Sample?
     @State private var navigationSample: Sample?
     @State private var term = "2025-2026-2"
@@ -48,6 +49,9 @@ private struct GradeZoomPrototypePage: View {
                     ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                if mode == .navigation {
+                    Toggle("详情隐藏 TabBar", isOn: $hideDetailTabBar)
+                }
                 overview
                 Text("课程成绩").font(.title2.bold())
                 ForEach(samples) { sample in source(sample) }
@@ -88,16 +92,25 @@ private struct GradeZoomPrototypePage: View {
         }
         .navigationDestination(item: $navigationSample) { sample in
             if #available(iOS 18.0, *), !reduceMotion {
-                TabBarHiddenNavigationDestination(state: state, tab: .analysis) {
-                    detail(sample, modal: false)
-                }
+                navigationDetail(sample)
                 .navigationTransition(.zoom(sourceID: sample.id, in: namespace))
             } else {
-                TabBarHiddenNavigationDestination(state: state, tab: .analysis) {
-                    detail(sample, modal: false)
-                }
+                navigationDetail(sample)
             }
         }
+    }
+
+    private func navigationDetail(_ sample: Sample) -> some View {
+        detail(sample, modal: false)
+            .background {
+                if hideDetailTabBar {
+                    TabBarHiddenNavigationDestination(state: state, tab: .analysis) {
+                        Color.clear.frame(width: 0, height: 0)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
     }
 
     @ViewBuilder private func source(_ sample: Sample) -> some View {
