@@ -4,6 +4,18 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
+    func testAvatarHapticFiresOncePerThresholdCrossingGesture() {
+        var expanding = AccountAvatarHapticLatch()
+        XCTAssertFalse(expanding.crossedThreshold(from: 0.1, to: 0.49, startingAt: 0))
+        XCTAssertTrue(expanding.crossedThreshold(from: 0.49, to: 0.5, startingAt: 0))
+        XCTAssertFalse(expanding.crossedThreshold(from: 0.49, to: 0.6, startingAt: 0))
+        XCTAssertFalse(expanding.crossedThreshold(from: 0.6, to: 0.4, startingAt: 0))
+        var collapsing = AccountAvatarHapticLatch()
+        XCTAssertFalse(collapsing.crossedThreshold(from: 1, to: 0.6, startingAt: 1))
+        XCTAssertTrue(collapsing.crossedThreshold(from: 0.6, to: 0.49, startingAt: 1))
+        XCTAssertFalse(collapsing.crossedThreshold(from: 0.6, to: 0.4, startingAt: 1))
+    }
+
     @MainActor
     func testDefaultSaveAvatarRemovalAndRestart() throws {
         let folder = try temporaryFolder()
