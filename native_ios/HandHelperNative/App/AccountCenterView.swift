@@ -24,6 +24,7 @@ struct ProfileView: View {
     let presentation: ProfilePresentation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.settingsNavigator) private var settingsNavigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var avatarRoute: AvatarEditorRoute?
     @State private var showNameEditor = false
     @State private var showLogout = false
@@ -66,6 +67,28 @@ struct ProfileView: View {
     }
 
     private var content: some View {
+        accountScroll
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("账户设置").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if presentation == .sheet {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
+            }
+        }
+    }
+
+    @ViewBuilder private var accountScroll: some View {
+        if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
+            AccountPullAvatarPage(profile: state.currentProfile, profileError: state.profileError,
+                                  logoutDisabled: logoutRequested,
+                                  openAvatar: openAvatar, openName: { showNameEditor = true },
+                                  logout: requestLogout)
+        } else {
+            staticAccountScroll
+        }
+    }
+
+    private var staticAccountScroll: some View {
         ScrollView {
             VStack(spacing: 0) {
                 avatarButton.padding(.top, 32)
@@ -86,10 +109,7 @@ struct ProfileView: View {
                     Text(profileError).font(.footnote).foregroundStyle(.red)
                         .multilineTextAlignment(.center).padding(.horizontal, 24).padding(.top, 12)
                 }
-                Button(role: .destructive) {
-                    guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-                    showLogout = true
-                } label: {
+                Button(role: .destructive, action: requestLogout) {
                     Text("退出登录").frame(maxWidth: .infinity, minHeight: 52)
                 }
                 .disabled(logoutRequested)
@@ -99,26 +119,26 @@ struct ProfileView: View {
             }
             .frame(maxWidth: 600).frame(maxWidth: .infinity)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("账户设置").navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if presentation == .sheet {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
-            }
-        }
     }
 
     private var avatarButton: some View {
-        Button {
-            guard avatarRoute == nil, !showNameEditor,
-                  (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-            let profile = state.currentProfile
-            avatarRoute = AvatarEditorRoute(revision: revision, initialAvatar: profile.avatarData,
-                                            initialSource: profile.avatarSourceData, initialCrop: profile.avatarCrop)
-        } label: {
+        Button(action: openAvatar) {
             AccountAvatar(data: state.currentProfile.avatarData).frame(width: 112, height: 112)
         }
         .buttonStyle(.plain).accessibilityLabel("编辑头像")
+    }
+
+    private func openAvatar() {
+        guard avatarRoute == nil, !showNameEditor,
+              (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+        let profile = state.currentProfile
+        avatarRoute = AvatarEditorRoute(revision: revision, initialAvatar: profile.avatarData,
+                                        initialSource: profile.avatarSourceData, initialCrop: profile.avatarCrop)
+    }
+
+    private func requestLogout() {
+        guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+        showLogout = true
     }
 }
 
@@ -162,6 +182,7 @@ private struct AccountNameEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var error: String?
+    @FocusState private var nameFocused: Bool
     init(state: AppState, revision: Int) {
         self.state = state; self.revision = revision
         _name = State(initialValue: state.currentProfile.resolvedDisplayName)
@@ -172,7 +193,11 @@ private struct AccountNameEditor: View {
     }
     var body: some View {
         NavigationStack {
-            Form { TextField("显示名称", text: $name).textContentType(.nickname).autocorrectionDisabled() }
+            Form {
+                TextField("显示名称", text: $name)
+                    .textContentType(.nickname).autocorrectionDisabled()
+                    .focused($nameFocused)
+            }
                 .navigationTitle("编辑名称").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
@@ -181,6 +206,8 @@ private struct AccountNameEditor: View {
                     }
                 }
         }
+        .modifier(AccountNameSheetSizing())
+        .task { nameFocused = true }
         .alert("保存失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("确定", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -193,6 +220,24 @@ private struct AccountNameEditor: View {
             try state.saveLocalProfile(latest, revision: revision)
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct AccountNameSheetSizing: ViewModifier {
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            if #available(iOS 18.0, *) {
+                content.presentationSizing(.form.fitted(horizontal: false, vertical: true))
+            } else {
+                content
+            }
+        } else if verticalSizeClass == .compact {
+            content.presentationDetents([.large])
+        } else {
+            content.presentationDetents([.medium])
+        }
     }
 }
 
