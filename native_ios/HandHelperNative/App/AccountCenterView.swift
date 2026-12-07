@@ -9,6 +9,11 @@ private struct AvatarEditorRoute: Identifiable {
     let initialAvatar: Data?
 }
 
+private struct AvatarCropRoute: Identifiable {
+    let id = UUID()
+    let source: Data
+}
+
 @MainActor
 struct ProfileView: View {
     @ObservedObject var state: AppState
@@ -187,12 +192,12 @@ private struct AccountAvatarEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Data?
     @State private var selectedPhoto: PhotosPickerItem?
-    @State private var cropSource: Data?
-    @State private var showCrop = false
+    @State private var cropRoute: AvatarCropRoute?
     @State private var busy = false
     @State private var error: String?
     @State private var background = Color(white: 0.72)
     @State private var foreground = Color.black
+    @State private var usesLightForeground = false
     @State private var generation = 0
     init(state: AppState, route: AvatarEditorRoute) {
         self.state = state; self.route = route
@@ -203,24 +208,20 @@ private struct AccountAvatarEditor: View {
             ZStack {
                 background.ignoresSafeArea()
                 ScrollView {
-                    VStack(spacing: 24) {
-                        ZStack(alignment: .topTrailing) {
+                    VStack(spacing: 16) {
+                        let avatarSide = max(0, min(geometry.size.width * 0.72, 360))
+                        ZStack {
                             AccountAvatar(data: draft)
-                                .frame(width: max(0, min(geometry.size.width - 64, 300)),
-                                       height: max(0, min(geometry.size.width - 64, 300)))
+                                .frame(width: avatarSide, height: avatarSide)
                             if draft != nil {
-                                Button { draft = nil } label: {
-                                    Image(systemName: "minus.circle.fill").font(.title2)
-                                        .symbolRenderingMode(.palette).foregroundStyle(foreground, background)
-                                }
-                                .accessibilityLabel("移除头像")
+                                removeAvatarButton
+                                    .position(x: avatarSide * (0.5 + 0.5 / sqrt(2)),
+                                              y: avatarSide * (0.5 - 0.5 / sqrt(2)))
                             }
                         }
-                        Button("自定义") { cropSource = draft; showCrop = draft != nil }
-                            .disabled(draft == nil || busy)
-                        PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                            Label("从相册选择", systemImage: "photo")
-                        }.disabled(busy)
+                        .frame(width: avatarSide, height: avatarSide)
+                        customizeButton
+                        photoPicker.padding(.top, 12)
                         if busy { ProgressView() }
                     }
                     .foregroundStyle(foreground)
@@ -239,16 +240,15 @@ private struct AccountAvatarEditor: View {
                 }
             }
         }
+        .preferredColorScheme(usesLightForeground ? .dark : .light)
         .interactiveDismissDisabled(true)
         .onAppear { updateColor() }
         .onChange(of: draft) { _, _ in updateColor() }
         .onChange(of: selectedPhoto) { _, item in selectPhoto(item) }
-        .sheet(isPresented: $showCrop) {
-            if let cropSource {
-                AvatarCropView(source: cropSource, circularPreview: true) { cropped in
-                    guard (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
-                    draft = cropped; showCrop = false
-                }
+        .sheet(item: $cropRoute) { crop in
+            AvatarCropView(source: crop.source, circularPreview: true) { cropped in
+                guard (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
+                draft = cropped; cropRoute = nil
             }
         }
         .alert("头像操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -257,10 +257,55 @@ private struct AccountAvatarEditor: View {
     }
     @ViewBuilder private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         let button = Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
         }.foregroundStyle(foreground).accessibilityLabel(label)
-        if #available(iOS 26.0, *) { button.buttonStyle(.glass).buttonBorderShape(.circle) }
-        else { button.buttonStyle(.plain).background(foreground.opacity(0.15), in: Circle()) }
+        if #available(iOS 26.0, *) { button.buttonStyle(.glass).buttonBorderShape(.circle).frame(width: 44, height: 44) }
+        else { button.buttonStyle(.plain).frame(width: 44, height: 44).background(foreground.opacity(0.15), in: Circle()) }
+    }
+    @ViewBuilder private var removeAvatarButton: some View {
+        let button = Button { draft = nil } label: {
+            Image(systemName: "minus").font(.system(size: 14, weight: .semibold))
+                .frame(width: 18, height: 18)
+        }.foregroundStyle(foreground).accessibilityLabel("移除头像")
+        if #available(iOS 26.0, *) {
+            button.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.mini)
+                .frame(width: 44, height: 44).contentShape(Circle())
+        } else {
+            button.buttonStyle(.plain).frame(width: 32, height: 32)
+                .background(foreground.opacity(0.18), in: Circle()).frame(width: 44, height: 44).contentShape(Circle())
+        }
+    }
+    @ViewBuilder private var customizeButton: some View {
+        let button = Button {
+            if let draft { cropRoute = AvatarCropRoute(source: draft) }
+        } label: {
+            Text("自定义").font(.system(size: 16, weight: .medium))
+                .padding(.horizontal, 12)
+        }
+        .disabled(draft == nil || busy)
+        if #available(iOS 26.0, *) {
+            button.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
+        } else {
+            button.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
+        }
+    }
+    private var photoPicker: some View {
+        VStack(spacing: 10) {
+            Text("照片").font(.subheadline.weight(.medium))
+            PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                VStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 23, weight: .medium))
+                        .frame(width: 60, height: 60)
+                        .background(foreground.opacity(0.15), in: Circle())
+                    Text("从相册选择").font(.footnote)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel("从相册选择")
+        }
     }
     private func save() {
         guard !busy else { return }
@@ -283,7 +328,7 @@ private struct AccountAvatarEditor: View {
                 let prepared = try await AvatarImageProcessor.prepare(data)
                 guard token == generation else { return }
                 _ = try state.requireCurrentAccount(revision: route.revision)
-                cropSource = prepared; showCrop = true
+                cropRoute = AvatarCropRoute(source: prepared)
             } catch {
                 guard token == generation, (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
                 self.error = error.localizedDescription
@@ -293,7 +338,7 @@ private struct AccountAvatarEditor: View {
     private func updateColor() {
         guard let draft, let image = UIImage(data: draft), let ci = CIImage(image: image),
               let filter = CIFilter(name: "CIAreaAverage") else {
-            background = Color(white: 0.72); foreground = .black; return
+            background = Color(white: 0.72); foreground = .black; usesLightForeground = false; return
         }
         filter.setValue(ci, forKey: kCIInputImageKey)
         filter.setValue(CIVector(cgRect: ci.extent), forKey: kCIInputExtentKey)
@@ -307,6 +352,7 @@ private struct AccountAvatarEditor: View {
             value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
         let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-        foreground = luminance > 0.179 ? .black : .white
+        usesLightForeground = luminance <= 0.179
+        foreground = usesLightForeground ? .white : .black
     }
 }
