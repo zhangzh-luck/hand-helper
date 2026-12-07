@@ -97,6 +97,7 @@ struct AccountPullAvatarPage: View {
                 VStack(spacing: 0) {
                     header(width: width, imageSide: imageSide, topInset: topInset,
                            height: headerHeight)
+                        .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
                     if let settingsContent {
                         settingsContent.padding(.top, 40 - 16 * progress)
                     } else {

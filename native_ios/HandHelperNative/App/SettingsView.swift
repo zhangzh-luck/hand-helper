@@ -69,6 +69,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 32)
         }
         .padding(.top, 32)
+        .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
     }
 
     private var settingsContent: some View {
@@ -104,6 +105,7 @@ struct SettingsView: View {
                     SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
                 }
                 .padding(.horizontal, 16)
+                .modifier(SettingsRowFrameProbe(name: "关于航的助手"))
             }
             Button(role: .destructive) {
                 guard (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
@@ -125,13 +127,40 @@ struct SettingsView: View {
         }
     }
 
-    private var settingsDivider: some View { Divider().padding(.leading, 58) }
+    private var settingsDivider: some View {
+        Color.clear.frame(height: 0).overlay(alignment: .top) { Divider().padding(.leading, 58) }
+    }
 
     private func settingsRow(_ title: String, symbol: String, color: UIColor, action: @escaping () -> Void) -> some View {
         SettingsNavigationButton(action: action) {
             SettingsNavigationRow(title: title, symbol: symbol, color: Color(uiColor: color))
         }
         .padding(.horizontal, 16)
+        .modifier(SettingsRowFrameProbe(name: title))
+    }
+}
+
+#if DEBUG
+struct SettingsRowFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+#endif
+
+struct SettingsRowFrameProbe: ViewModifier {
+    let name: String
+    @ViewBuilder func body(content: Content) -> some View {
+        #if DEBUG
+        content.background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: SettingsRowFramesKey.self, value: [name: proxy.frame(in: .global)])
+            }
+        }
+        #else
+        content
+        #endif
     }
 }
 /// Decodes only when avatar bytes change; rendering the Settings row never decodes image data.

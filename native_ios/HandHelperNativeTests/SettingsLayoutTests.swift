@@ -7,7 +7,9 @@ final class SettingsLayoutTests: XCTestCase {
     @MainActor
     func testMeasuredSettingsRows() {
         let state = AppState(api: MockAPIClient(), sessionStore: SettingsLayoutSessionStore())
-        let host = UIHostingController(rootView: SettingsView(state: state))
+        var frames: [String: CGRect] = [:]
+        let host = UIHostingController(rootView: SettingsView(state: state)
+            .onPreferenceChange(SettingsRowFramesKey.self) { frames = $0 })
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -16,36 +18,33 @@ final class SettingsLayoutTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         host.view.layoutIfNeeded()
 
-        func collections(in view: UIView) -> [UICollectionView] {
-            let current = (view as? UICollectionView).map { [$0] } ?? []
-            return current + view.subviews.flatMap { collections(in: $0) }
-        }
-        let rows = collections(in: host.view).flatMap(\.visibleCells)
-            .sorted { $0.frame.minY < $1.frame.minY }
+        let names = ["时间设置", "个性化", "生活首页", "数据与导入", "AI 模型配置", "关于航的助手"]
+        let rows = names.compactMap { frames[$0] }
         let rowFrames = rows.map {
-            String(format: "y=%.1f h=%.1f", $0.frame.minY, $0.frame.height)
+            String(format: "y=%.1f h=%.1f", $0.minY, $0.height)
         }.joined(separator: ", ")
         print("SETTINGS_ROW_FRAMES: \(rowFrames)")
-        guard rows.count >= 7 else { XCTFail("Missing settings list cells"); return }
-        let preferenceRows = Array(rows[1...3])
-        let dataAndAssistantRows = Array(rows[4...6])
+        guard rows.count == names.count else { XCTFail("Missing settings rows: \(names.filter { frames[$0] == nil })"); return }
+        let preferenceRows = Array(rows[0...2])
+        let dataAndAssistantRows = Array(rows[3...5])
         for row in preferenceRows + dataAndAssistantRows {
-            XCTAssertGreaterThanOrEqual(row.frame.height, 56)
-            XCTAssertLessThanOrEqual(row.frame.height, 60)
+            XCTAssertGreaterThanOrEqual(row.height, 56)
+            XCTAssertLessThanOrEqual(row.height, 60)
         }
         for group in [preferenceRows, dataAndAssistantRows] {
             for index in 1..<group.count {
-                let gap = group[index].frame.minY - group[index - 1].frame.maxY
+                let gap = group[index].minY - group[index - 1].maxY
                 XCTAssertLessThanOrEqual(abs(gap), 1, "Separators should sit at adjacent row boundaries")
             }
         }
-        let preferenceHeight = preferenceRows[2].frame.maxY - preferenceRows[0].frame.minY
-        let dataAndAssistantHeight = dataAndAssistantRows[2].frame.maxY - dataAndAssistantRows[0].frame.minY
+        let preferenceHeight = preferenceRows[2].maxY - preferenceRows[0].minY
+        let dataAndAssistantHeight = dataAndAssistantRows[2].maxY - dataAndAssistantRows[0].minY
         XCTAssertEqual(preferenceHeight, 168, accuracy: 0.5)
         XCTAssertEqual(dataAndAssistantHeight, 168, accuracy: 0.5)
-        let accountToPreferences = preferenceRows[0].frame.minY - rows[0].frame.maxY
-        let preferencesToDataAndAssistant = dataAndAssistantRows[0].frame.minY - preferenceRows[2].frame.maxY
-        XCTAssertGreaterThan(accountToPreferences, 0)
+        guard let header = frames["个人资料头部"] else { XCTFail("Missing profile header"); return }
+        let headerToPreferences = preferenceRows[0].minY - header.maxY
+        XCTAssertGreaterThan(headerToPreferences, 0)
+        let preferencesToDataAndAssistant = dataAndAssistantRows[0].minY - preferenceRows[2].maxY
         XCTAssertGreaterThan(preferencesToDataAndAssistant, 0)
     }
 }
