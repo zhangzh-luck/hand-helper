@@ -5,123 +5,135 @@ import UIKit
 struct SettingsView: View {
     @ObservedObject var state: AppState
     @Environment(\.settingsNavigator) private var navigator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var avatarImageCache = SettingsAvatarImageCache()
+    @State private var showLogout = false
+    @State private var logoutRequested = false
 
     var body: some View {
-        List {
-                Section {
-                    SettingsNavigationButton {
-                        navigator?.push(title: "账户设置") {
-                            ProfileView(state: state, revision: state.authenticationRevision,
-                                        presentation: .navigation)
-                        }
-                    } label: {
-                        HStack(spacing: 14) {
-                            profileAvatar
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(state.currentProfile.resolvedDisplayName)
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                Text("账户设置")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.vertical, 6)
-                        .accessibilityElement(children: .combine)
+        Group {
+            if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
+                AccountPullAvatarPage(profile: state.currentProfile) { settingsContent }
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        staticHeader
+                        settingsContent.padding(.top, 40)
                     }
-                } header: {
-                    Text("账户")
-                } footer: {
-                    Text("头像和显示名称仅保存在此设备。")
+                    .frame(maxWidth: 600).frame(maxWidth: .infinity)
                 }
-
-                Section {
-                    SettingsNavigationButton {
-                        navigator?.push(title: "时间设置") {
-                            AcademicTimeView(state: state)
-                        }
-                    } label: {
-                        SettingsNavigationRow(title: "时间设置", symbol: "clock",
-                                              color: Color(uiColor: .systemBlue))
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                    SettingsNavigationButton {
-                        navigator?.push(title: "个性化") {
-                            PersonalizationView(state: state)
-                        }
-                    } label: {
-                        SettingsNavigationRow(title: "个性化", symbol: "paintpalette",
-                                              color: Color(uiColor: .systemPurple))
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                    SettingsNavigationButton {
-                        navigator?.push(title: "生活首页") { LifeHomeSettingsView(state: state) }
-                    } label: {
-                        SettingsNavigationRow(title: "生活首页", symbol: "house",
-                                              color: Color(uiColor: .systemOrange))
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                } header: {
-                    Text("偏好设置")
-                }
-
-                Section {
-                    SettingsNavigationButton {
-                        navigator?.push(title: "数据与导入") {
-                            DataImportView(state: state)
-                        }
-                    } label: {
-                        SettingsNavigationRow(title: "数据与导入", symbol: "square.and.arrow.down",
-                                              color: Color(uiColor: .systemTeal))
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                    SettingsNavigationButton {
-                        navigator?.push(title: "AI 模型配置") {
-                            AIModelSettingsView(state: state)
-                        }
-                    } label: {
-                        SettingsNavigationRow(title: "AI 模型配置", symbol: "sparkles",
-                                              color: Color(uiColor: .systemIndigo))
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                    SettingsNavigationButton {
-                        navigator?.push(title: "关于航的助手") {
-                            AboutHandHelperView()
-                        }
-                    } label: {
-                        SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
-                    }
-                    .listRowInsets(SettingsNavigationRow.rowInsets)
-                } header: {
-                    Text("数据与助手")
-                }
+                .modifier(AccountSoftScrollEdge())
+            }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(.compact)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("编辑") {
+                    let revision = state.authenticationRevision
+                    guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+                    navigator?.push(title: "", allowsProfileEditorSwipe: true) {
+                        ProfileUnifiedEditor(state: state, revision: revision)
+                    }
+                }
+            }
+        }
+        .alert("退出当前账号？", isPresented: $showLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                guard !logoutRequested,
+                      (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
+                logoutRequested = true
+                Task { await state.logout() }
+            }
+        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
         .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
         .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
     }
 
-    private var profileAvatar: some View {
-        Group {
-            if let image = avatarImageCache.image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Text(state.currentProfile.resolvedDisplayName == "航的助手"
-                     ? "航" : String(state.currentProfile.resolvedDisplayName.suffix(1)))
-                    .font(.title2.bold())
-                    .foregroundStyle(Color.accentColor)
+    private var staticHeader: some View {
+        VStack(spacing: 16) {
+            Group {
+                if let image = avatarImageCache.image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
+                }
             }
+            .frame(width: 112, height: 112)
+            .background(Color(uiColor: .tertiarySystemFill)).clipShape(Circle())
+            .accessibilityLabel("个人头像")
+            Text(state.currentProfile.resolvedDisplayName)
+                .font(.title.bold()).multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
         }
-        .frame(width: 54, height: 54)
-        .background(Color.accentColor.opacity(0.12))
-        .clipShape(Circle())
-        .accessibilityHidden(true)
+        .padding(.top, 32)
+    }
+
+    private var settingsContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if let error = state.profileError {
+                Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 4)
+            }
+            settingsGroup("偏好设置") {
+                settingsRow("时间设置", symbol: "clock", color: .systemBlue) {
+                    navigator?.push(title: "时间设置") { AcademicTimeView(state: state) }
+                }
+                settingsDivider
+                settingsRow("个性化", symbol: "paintpalette", color: .systemPurple) {
+                    navigator?.push(title: "个性化") { PersonalizationView(state: state) }
+                }
+                settingsDivider
+                settingsRow("生活首页", symbol: "house", color: .systemOrange) {
+                    navigator?.push(title: "生活首页") { LifeHomeSettingsView(state: state) }
+                }
+            }
+            settingsGroup("数据与助手") {
+                settingsRow("数据与导入", symbol: "square.and.arrow.down", color: .systemTeal) {
+                    navigator?.push(title: "数据与导入") { DataImportView(state: state) }
+                }
+                settingsDivider
+                settingsRow("AI 模型配置", symbol: "sparkles", color: .systemIndigo) {
+                    navigator?.push(title: "AI 模型配置") { AIModelSettingsView(state: state) }
+                }
+                settingsDivider
+                SettingsNavigationButton {
+                    navigator?.push(title: "关于航的助手") { AboutHandHelperView() }
+                } label: {
+                    SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
+                }
+                .padding(.horizontal, 16)
+            }
+            Button(role: .destructive) {
+                guard (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
+                showLogout = true
+            } label: {
+                Text("退出登录").frame(maxWidth: .infinity, minHeight: 52)
+            }
+            .disabled(logoutRequested)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        }
+        .padding(.horizontal, 20).padding(.bottom, 32)
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.footnote).foregroundStyle(.secondary).padding(.leading, 16)
+            VStack(spacing: 0, content: content)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    private var settingsDivider: some View { Divider().padding(.leading, 58) }
+
+    private func settingsRow(_ title: String, symbol: String, color: UIColor, action: @escaping () -> Void) -> some View {
+        SettingsNavigationButton(action: action) {
+            SettingsNavigationRow(title: title, symbol: symbol, color: Color(uiColor: color))
+        }
+        .padding(.horizontal, 16)
     }
 }
-
 /// Decodes only when avatar bytes change; rendering the Settings row never decodes image data.
 @MainActor
 final class SettingsAvatarImageCache: ObservableObject {

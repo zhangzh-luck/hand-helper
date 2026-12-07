@@ -1,15 +1,37 @@
 import SwiftUI
 import UIKit
 
-struct AccountAvatarHapticLatch {
-    private(set) var didFire = false
+enum AccountAvatarSnap {
+    enum Feedback { case expand, collapse }
+    static let expandThreshold: CGFloat = 0.35
+    static let collapseThreshold: CGFloat = 0.65
+    static let minimumDrag: CGFloat = 0.03
 
-    mutating func crossedThreshold(from old: CGFloat, to new: CGFloat, startingAt start: CGFloat) -> Bool {
-        guard !didFire else { return false }
-        let crossed = start < 0.5 ? (old < 0.5 && new >= 0.5) : (old >= 0.5 && new < 0.5)
-        guard crossed else { return false }
-        didFire = true
-        return true
+    static func allowsTracking(startedExpanded: Bool, offset: CGFloat) -> Bool {
+        startedExpanded || offset <= 1
+    }
+
+    static func target(startedExpanded: Bool, startProgress: CGFloat, progress: CGFloat,
+                       velocity: CGFloat?) -> Bool {
+        guard abs(progress - startProgress) >= minimumDrag else { return startedExpanded }
+        let projection = min(0.2, max(-0.2, -(velocity ?? 0) * 0.00015))
+        let projected = progress + projection
+        return startedExpanded ? projected > collapseThreshold : projected >= expandThreshold
+    }
+
+    static func feedback(startedExpanded: Bool, targetExpanded: Bool) -> Feedback? {
+        guard startedExpanded != targetExpanded else { return nil }
+        return targetExpanded ? .expand : .collapse
+    }
+}
+
+struct AccountSoftScrollEdge: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
     }
 }
 
@@ -22,14 +44,19 @@ struct AccountPullAvatarPage: View {
     let openAvatar: () -> Void
     let openName: () -> Void
     let logout: () -> Void
+    private let settingsContent: AnyView?
 
     @State private var progress: CGFloat = 0
     @State private var startProgress: CGFloat = 0
     @State private var startOffset: CGFloat = 0
     @State private var isTracking = false
+    @State private var canTrackAvatar = false
     @State private var titleSize: CGSize = .zero
     @State private var avatarImage: UIImage?
-    @State private var hapticLatch = AccountAvatarHapticLatch()
+    @State private var isExpanded = false
+    @State private var startedExpanded = false
+    @State private var expandFeedback = UIImpactFeedbackGenerator(style: .rigid)
+    @State private var collapseFeedback = UIImpactFeedbackGenerator(style: .soft)
 
     private let pullDistance: CGFloat = 140
 
@@ -42,6 +69,18 @@ struct AccountPullAvatarPage: View {
         self.openAvatar = openAvatar
         self.openName = openName
         self.logout = logout
+        self.settingsContent = nil
+        _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
+    }
+
+    init<Content: View>(profile: LocalProfile, @ViewBuilder content: () -> Content) {
+        self.profile = profile
+        self.profileError = nil
+        self.logoutDisabled = false
+        self.openAvatar = {}
+        self.openName = {}
+        self.logout = {}
+        self.settingsContent = AnyView(content())
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
@@ -58,6 +97,9 @@ struct AccountPullAvatarPage: View {
                 VStack(spacing: 0) {
                     header(width: width, imageSide: imageSide, topInset: topInset,
                            height: headerHeight)
+                    if let settingsContent {
+                        settingsContent.padding(.top, 40 - 16 * progress)
+                    } else {
                     if let profileError {
                         Text(profileError).font(.footnote).foregroundStyle(.red)
                             .multilineTextAlignment(.center).padding(.horizontal, 24).padding(.top, 12)
@@ -72,35 +114,44 @@ struct AccountPullAvatarPage: View {
                     .background(Color(uiColor: .secondarySystemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: 14))
                     .padding(.horizontal, 20).padding(.top, 40 - 16 * progress)
+                    }
                 }
                 .frame(maxWidth: 600).frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollClipDisabled()
+            .modifier(AccountSoftScrollEdge())
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, offset in
-                guard isTracking else { return }
+                guard isTracking, canTrackAvatar else { return }
                 let delta = startOffset - offset
-                let next = min(1, max(0, startProgress + delta / pullDistance))
-                if hapticLatch.crossedThreshold(from: progress, to: next, startingAt: startProgress) {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                }
-                progress = next
+                if !startedExpanded && offset >= 0 { progress = 0; return }
+                progress = min(1, max(0, startProgress + delta / pullDistance))
             }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting {
                     isTracking = true
-                    hapticLatch = AccountAvatarHapticLatch()
+                    startedExpanded = isExpanded
                     startProgress = progress
+                    expandFeedback.prepare()
+                    collapseFeedback.prepare()
                     let offset = context.geometry.contentOffset.y + context.geometry.contentInsets.top
+                    canTrackAvatar = AccountAvatarSnap.allowsTracking(startedExpanded: isExpanded, offset: offset)
                     startOffset = progress > 0 ? offset : min(offset, 0)
                 } else if isTracking {
                     isTracking = false
-                    let velocity = context.velocity?.dy ?? 0
-                    let projection = min(0.2, max(-0.2, -velocity * 0.00015))
-                    let target: CGFloat = progress + projection >= 0.5 ? 1 : 0
-                    withAnimation(.spring(duration: 0.35, bounce: 0.08)) { progress = target }
+                    guard canTrackAvatar else { return }
+                    canTrackAvatar = false
+                    let targetExpanded = AccountAvatarSnap.target(startedExpanded: startedExpanded,
+                        startProgress: startProgress, progress: progress, velocity: context.velocity?.dy)
+                    switch AccountAvatarSnap.feedback(startedExpanded: startedExpanded, targetExpanded: targetExpanded) {
+                    case .expand: expandFeedback.impactOccurred(intensity: 0.9)
+                    case .collapse: collapseFeedback.impactOccurred(intensity: 0.6)
+                    case nil: break
+                    }
+                    isExpanded = targetExpanded
+                    withAnimation(.spring(duration: 0.35, bounce: 0.08)) { progress = targetExpanded ? 1 : 0 }
                 }
             }
             .onAppear { loadAvatar() }
@@ -110,10 +161,12 @@ struct AccountPullAvatarPage: View {
         }
         .toolbarColorScheme(progress > 0.5 ? .dark : nil, for: .navigationBar)
         .toolbar {
+            if settingsContent == nil {
             ToolbarItem(placement: .principal) {
                 Text("账户设置").font(.headline)
                     .opacity(max(0, min(1, 1 - progress)))
                     .accessibilityHidden(progress >= 1)
+            }
             }
         }
     }
@@ -127,7 +180,8 @@ struct AccountPullAvatarPage: View {
         return ZStack(alignment: .topLeading) {
             Button {
                 guard !isTracking else { return }
-                openAvatar()
+                if settingsContent == nil { openAvatar() }
+                else { withAnimation(.spring(duration: 0.35, bounce: 0.08)) { progress = 1; isExpanded = true } }
             } label: {
                 Group {
                     if let avatarImage { Image(uiImage: avatarImage).resizable().scaledToFill() }
@@ -140,26 +194,28 @@ struct AccountPullAvatarPage: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: side / 2 * (1 - progress), style: .circular))
             }
-            .buttonStyle(.plain).accessibilityLabel("编辑头像")
+            .buttonStyle(.plain).accessibilityLabel(settingsContent == nil ? "编辑头像" : "展开头像")
             .position(x: width / 2, y: imageY)
 
             Button {
                 guard !isTracking else { return }
-                openName()
+                if settingsContent == nil { openName() }
             } label: {
                 Text(profile.resolvedDisplayName)
                     .font(.title.weight(progress > 0.5 ? .semibold : .bold)).multilineTextAlignment(.center)
                     .foregroundStyle(progress > 0.5 ? Color.white : Color.primary)
                     .overlay(alignment: .trailing) {
-                        Image(systemName: "pencil").font(.subheadline)
+                        if settingsContent == nil { Image(systemName: "pencil").font(.subheadline)
                             .foregroundStyle(progress > 0.5 ? Color.white.opacity(0.8) : Color.secondary)
                             .offset(x: 24).accessibilityHidden(true)
+                        }
                     }
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { titleSize = $0 }
                     .frame(maxWidth: max(0, width - 64))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("编辑名称，\(profile.resolvedDisplayName)")
+            .allowsHitTesting(settingsContent == nil)
+            .accessibilityLabel(settingsContent == nil ? "编辑名称，\(profile.resolvedDisplayName)" : profile.resolvedDisplayName)
             .position(x: nameX, y: defaultNameY * (1 - progress) + expandedNameY * progress)
         }
         .frame(width: width, height: height, alignment: .topLeading)

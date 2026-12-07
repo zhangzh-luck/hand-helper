@@ -4,16 +4,34 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
-    func testAvatarHapticFiresOncePerThresholdCrossingGesture() {
-        var expanding = AccountAvatarHapticLatch()
-        XCTAssertFalse(expanding.crossedThreshold(from: 0.1, to: 0.49, startingAt: 0))
-        XCTAssertTrue(expanding.crossedThreshold(from: 0.49, to: 0.5, startingAt: 0))
-        XCTAssertFalse(expanding.crossedThreshold(from: 0.49, to: 0.6, startingAt: 0))
-        XCTAssertFalse(expanding.crossedThreshold(from: 0.6, to: 0.4, startingAt: 0))
-        var collapsing = AccountAvatarHapticLatch()
-        XCTAssertFalse(collapsing.crossedThreshold(from: 1, to: 0.6, startingAt: 1))
-        XCTAssertTrue(collapsing.crossedThreshold(from: 0.6, to: 0.49, startingAt: 1))
-        XCTAssertFalse(collapsing.crossedThreshold(from: 0.6, to: 0.4, startingAt: 1))
+    func testAvatarSnapThresholdsAndVelocityProjection() {
+        XCTAssertFalse(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.34, velocity: nil))
+        XCTAssertTrue(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.35, velocity: nil))
+        XCTAssertTrue(AccountAvatarSnap.target(startedExpanded: true, startProgress: 1, progress: 0.66, velocity: nil))
+        XCTAssertFalse(AccountAvatarSnap.target(startedExpanded: true, startProgress: 1, progress: 0.65, velocity: nil))
+        XCTAssertTrue(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.25, velocity: -1000))
+        XCTAssertFalse(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.4, velocity: 1000))
+        XCTAssertFalse(AccountAvatarSnap.target(startedExpanded: true, startProgress: 1, progress: 0.75, velocity: 1000))
+        XCTAssertTrue(AccountAvatarSnap.target(startedExpanded: true, startProgress: 1, progress: 0.6, velocity: -1000))
+    }
+
+    func testAvatarSnapDoesNotChangeOrTriggerFeedbackWithoutEffectiveDrag() {
+        let unchangedClosed = AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.02, velocity: -5000)
+        let unchangedOpen = AccountAvatarSnap.target(startedExpanded: true, startProgress: 1, progress: 0.98, velocity: 5000)
+        XCTAssertFalse(unchangedClosed)
+        XCTAssertTrue(unchangedOpen)
+        XCTAssertNil(AccountAvatarSnap.feedback(startedExpanded: false, targetExpanded: unchangedClosed))
+        XCTAssertNil(AccountAvatarSnap.feedback(startedExpanded: true, targetExpanded: unchangedOpen))
+        XCTAssertEqual(AccountAvatarSnap.feedback(startedExpanded: false, targetExpanded: true), .expand)
+        XCTAssertEqual(AccountAvatarSnap.feedback(startedExpanded: true, targetExpanded: false), .collapse)
+        let reversed = AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.1, velocity: nil)
+        XCTAssertNil(AccountAvatarSnap.feedback(startedExpanded: false, targetExpanded: reversed))
+    }
+
+    func testAvatarTrackingRequiresTopUnlessAlreadyExpanded() {
+        XCTAssertTrue(AccountAvatarSnap.allowsTracking(startedExpanded: false, offset: 0))
+        XCTAssertFalse(AccountAvatarSnap.allowsTracking(startedExpanded: false, offset: 10))
+        XCTAssertTrue(AccountAvatarSnap.allowsTracking(startedExpanded: true, offset: 10))
     }
 
     @MainActor
@@ -276,7 +294,17 @@ final class ProfileTests: XCTestCase {
         let discarded = ProfileDraftState.updatingAvatar(second, source: source, crop: AvatarCropRect(right), in: initial)
         XCTAssertNotEqual(discarded, initial)
         XCTAssertEqual(try restarted.load(), initial) // Cancelling does not save the draft.
-        try restarted.save(discarded)
+        let unified = ProfileDraftState.unifiedCandidate(draft: discarded, name: "统一名称", original: initial)
+        XCTAssertEqual(unified.avatarSourceData, source)
+        XCTAssertEqual(unified.avatarCrop, AvatarCropRect(right))
+        XCTAssertEqual(unified.displayName, "统一名称")
+        XCTAssertEqual(try restarted.load(), initial) // Editing and cancelling remain in memory.
+        let invalid = ProfileDraftState.unifiedCandidate(draft: unified, name: "   ", original: initial)
+        XCTAssertThrowsError(try restarted.save(invalid))
+        XCTAssertEqual(try restarted.load(), initial)
+        XCTAssertEqual(unified.avatarSourceData, source) // Failed save leaves the draft intact.
+        try restarted.save(unified)
+        XCTAssertEqual(try restarted.load(), unified)
         let renamed = ProfileDraftState.updatingName("新名称", in: try restarted.load())
         try restarted.save(renamed)
         XCTAssertEqual(try restarted.load().avatarSourceData, original)

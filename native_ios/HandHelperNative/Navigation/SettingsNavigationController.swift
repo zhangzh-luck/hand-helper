@@ -18,11 +18,12 @@ extension EnvironmentValues {
 final class SettingsNavigator: ObservableObject {
     fileprivate weak var navigationController: SettingsNavigationController?
 
-    func push<Content: View>(title: String, @ViewBuilder content: () -> Content) {
+    func push<Content: View>(title: String, allowsProfileEditorSwipe: Bool = false,
+                             @ViewBuilder content: () -> Content) {
         guard let navigationController else { return }
-        let host = UIHostingController(
-            rootView: AnyView(content().environment(\.settingsNavigator, self))
-        )
+        let root = AnyView(content().environment(\.settingsNavigator, self))
+        let host: UIHostingController<AnyView> = allowsProfileEditorSwipe
+            ? ProfileEditorHostingController(rootView: root) : UIHostingController(rootView: root)
         host.title = title
         host.navigationItem.largeTitleDisplayMode = .never
         host.hidesBottomBarWhenPushed = true
@@ -34,18 +35,22 @@ final class SettingsNavigator: ObservableObject {
     }
 }
 
+private final class ProfileEditorHostingController: UIHostingController<AnyView> {}
+
 @MainActor
-final class SettingsNavigationController: UINavigationController, UINavigationControllerDelegate {
+final class SettingsNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     let navigator: SettingsNavigator
     var stackVisibilityDidChange: (() -> Void)?
+    private weak var previousPopGestureDelegate: UIGestureRecognizerDelegate?
+    private var ownsProfilePopGesture = false
 
     init(state: AppState) {
         let navigator = SettingsNavigator()
         let root = UIHostingController(
             rootView: AnyView(SettingsView(state: state).environment(\.settingsNavigator, navigator))
         )
-        root.title = "我的"
-        root.navigationItem.largeTitleDisplayMode = .always
+        root.title = ""
+        root.navigationItem.largeTitleDisplayMode = .never
         self.navigator = navigator
         super.init(rootViewController: root)
         navigator.navigationController = self
@@ -64,7 +69,25 @@ final class SettingsNavigationController: UINavigationController, UINavigationCo
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController,
                               animated: Bool) {
+        if viewController is ProfileEditorHostingController {
+            if !ownsProfilePopGesture {
+                previousPopGestureDelegate = interactivePopGestureRecognizer?.delegate
+                ownsProfilePopGesture = true
+            }
+            interactivePopGestureRecognizer?.delegate = self
+            interactivePopGestureRecognizer?.isEnabled = true
+        } else if ownsProfilePopGesture {
+            interactivePopGestureRecognizer?.delegate = previousPopGestureDelegate
+            previousPopGestureDelegate = nil
+            ownsProfilePopGesture = false
+        }
         stackVisibilityDidChange?()
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === interactivePopGestureRecognizer else { return true }
+        return topViewController is ProfileEditorHostingController && viewControllers.count > 1
+            && transitionCoordinator == nil
     }
 }
 

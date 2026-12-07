@@ -464,7 +464,12 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
         appearance.configureWithDefaultBackground()
         tabBar.standardAppearance = appearance
         tabBar.scrollEdgeAppearance = appearance
-        tabBar.tintColor = UIColor.systemBlue
+        tabBar.tintColor = UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(red: 166 / 255, green: 154 / 255, blue: 242 / 255, alpha: 1)
+            }
+            return UIColor(red: 112 / 255, green: 101 / 255, blue: 196 / 255, alpha: 1)
+        }
     }
 
     func apply(state: AppState, suppressKeyboardTabBarUpdates: Bool = false) {

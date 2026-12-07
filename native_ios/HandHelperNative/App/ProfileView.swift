@@ -3,6 +3,13 @@ import SwiftUI
 import UIKit
 
 enum ProfileDraftState {
+    static func unifiedCandidate(draft: LocalProfile, name: String, original: LocalProfile) -> LocalProfile {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = draft
+        result.displayName = trimmed == original.resolvedDisplayName ? original.displayName : trimmed
+        return result
+    }
+
     static func updatingName(_ name: String, in latest: LocalProfile) -> LocalProfile {
         var result = latest
         result.displayName = name

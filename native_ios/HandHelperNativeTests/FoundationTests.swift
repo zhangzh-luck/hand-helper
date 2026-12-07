@@ -335,6 +335,18 @@ final class FoundationTests: XCTestCase {
         XCTAssertFalse(navigation.isShowingSecondaryPage)
     }
 
+    @MainActor
+    func testProfileEditorUsesSettingsPushAndRestoresRoot() throws {
+        let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
+        let navigation = SettingsNavigationController(state: state)
+        navigation.navigator.push(title: "", allowsProfileEditorSwipe: true) { Text("编辑资料") }
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+        XCTAssertTrue(try XCTUnwrap(navigation.topViewController).hidesBottomBarWhenPushed)
+        navigation.popViewController(animated: false)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
+        XCTAssertFalse(navigation.isShowingSecondaryPage)
+    }
+
     func testSessionStoreContract() {
         let store: any SessionStore = MemorySessionStore()
         XCTAssertNil(store.cookie)
