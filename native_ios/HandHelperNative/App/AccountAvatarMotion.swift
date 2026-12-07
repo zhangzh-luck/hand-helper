@@ -1,42 +1,70 @@
 import SwiftUI
 import UIKit
 
-/// Translation is measured in finger points, positive down, from this gesture's start.
+/// One pan in finger space; positive translation moves toward the top of the page.
+/// The offset/threshold model is informed by Telegram ProfilePull (GPL-2.0-or-later):
+/// https://github.com/TelegramMessenger/Telegram-iOS/blob/4334a025cfdfcbf10ed5d98d5f07914797e7c19f/submodules/TelegramUI/Components/PeerInfo/ProfileModel/Sources/ProfilePull.swift
 struct AccountAvatarPullSession {
     static let expandThreshold: CGFloat = 120
     static let collapseThreshold: CGFloat = 50
     static let releaseProjection: CGFloat = 0.2
     private(set) var didToggle = false
-    private(set) var collapseTranslation: CGFloat?
+    private let start: CGFloat
+    private var top: CGFloat = 0
+
+    init(startOffset: CGFloat = 0, maxOffset: CGFloat = 0) {
+        let end = max(0, maxOffset)
+        if startOffset < 0 { start = -Self.inverseResistance(min(-startOffset, 300)) }
+        else if startOffset > end { start = end + Self.inverseResistance(min(startOffset - end, 300)) }
+        else { start = startOffset }
+    }
+
+    static func resistance(_ distance: CGFloat) -> CGFloat {
+        let d = max(0, distance)
+        return 0.55 * d / (1 + d / 600)
+    }
+
+    static func inverseResistance(_ distance: CGFloat) -> CGFloat {
+        let d = max(0, distance)
+        return d / max(0.55 - d / 600, 0.000001)
+    }
+
+    func pull(_ translation: CGFloat) -> CGFloat { translation - start + top }
+
+    func offset(_ translation: CGFloat, expanded: Bool, maxOffset: CGFloat) -> CGFloat {
+        let raw = -pull(translation)
+        let end = max(0, maxOffset)
+        if raw < 0 { return 0 }
+        if expanded { return 0 }
+        return raw > end ? end + Self.resistance(raw - end) : raw
+    }
 
     mutating func move(_ translation: CGFloat, expanded: Bool) -> Bool? {
-        guard !didToggle else { return nil }
+        let distance = pull(translation)
         let target: Bool?
-        if !expanded && translation > Self.expandThreshold { target = true }
-        else if expanded && translation < -Self.collapseThreshold { target = false }
+        if !expanded && distance > Self.expandThreshold { target = true }
+        else if expanded && distance < -Self.collapseThreshold { target = false }
         else { target = nil }
         if let target {
             didToggle = true
-            if !target { collapseTranslation = translation }
+            if !target { top = start - translation }
         }
         return target
     }
 
     mutating func release(_ translation: CGFloat, velocity: CGFloat, expanded: Bool) -> Bool? {
         guard !didToggle else { return nil }
-        let projected = translation + Self.releaseProjection * velocity
+        let distance = pull(translation)
+        guard expanded || distance >= 0 else { return nil }
+        let projected = distance + Self.releaseProjection * velocity
         let target: Bool?
-        if !expanded && translation > 0 && projected > 320 { target = true }
-        else if expanded && translation < 0 && projected < -160 { target = false }
+        if !expanded && distance > 0 && projected > 320 { target = true }
+        else if expanded && distance < 0 && projected < -160 { target = false }
         else { target = nil }
         if target != nil { didToggle = true }
         return target
     }
 
-    func remainingScroll(_ translation: CGFloat) -> CGFloat {
-        guard let start = collapseTranslation else { return 0 }
-        return max(0, start - translation)
-    }
 }
 
 /// Local to the settings header; the value is the position currently on screen,
@@ -50,6 +78,7 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
     private(set) var velocity: CGFloat = 0
     private var link: CADisplayLink?
     private var previousTimestamp: CFTimeInterval?
+    private(set) var isTrackingPull = false
     private let expandFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let collapseFeedback = UIImpactFeedbackGenerator(style: .soft)
     var onUpdate: ((CGFloat) -> Void)?
@@ -61,7 +90,7 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
     }
 
     func begin() -> CGFloat {
-        stop()
+        isTrackingPull = true
         expandFeedback.prepare()
         collapseFeedback.prepare()
         return progress
@@ -80,6 +109,7 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
     }
 
     func endPull() {
+        isTrackingPull = false
         if link == nil { animate(to: stableExpanded ? 1 : 0, initialVelocity: velocity) }
     }
 
@@ -104,6 +134,7 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
     }
 
     func collapseForEditing() {
+        isTrackingPull = false
         stretch = 0
         stableExpanded = false
         animate(to: 0, initialVelocity: 0)
@@ -132,16 +163,16 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
         defer { previousTimestamp = link.timestamp }
         guard let previousTimestamp else { return }
         let dt = CGFloat(min(1.0 / 30.0, max(0, link.timestamp - previousTimestamp)))
-        stretch *= exp(-14 * dt)
+        if !isTrackingPull { stretch *= exp(-14 * dt) }
         // A short damped spring; the coordinator owns the live value so a new
         // gesture can interrupt without reading the previous target as a position.
         let acceleration = (target - progress) * 260 - velocity * 26
         velocity += acceleration * dt
         let next = progress + velocity * dt
         setProgress(min(1, max(0, next)))
-        if abs(target - progress) < 0.001 && abs(velocity) < 0.01 && stretch < 0.01 {
+        if abs(target - progress) < 0.001 && abs(velocity) < 0.01 && (isTrackingPull || stretch < 0.01) {
             setProgress(target)
-            stretch = 0
+            if !isTrackingPull { stretch = 0 }
             stop()
         }
     }
@@ -160,6 +191,7 @@ final class AccountAvatarMotion: NSObject, ObservableObject {
 
     func settleForDisappearance() {
         stop()
+        isTrackingPull = false
         stretch = 0
         velocity = 0
         target = stableExpanded ? 1 : 0

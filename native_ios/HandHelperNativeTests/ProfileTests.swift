@@ -4,20 +4,43 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
-    func testAvatarPullTriggersOnceDuringGestureAndTransfersRemainingScroll() {
+    func testAvatarPullFromTopAllowsReverseAndTransfersRemainingScroll() {
         var open = AccountAvatarPullSession()
         XCTAssertNil(open.move(120, expanded: false))
         XCTAssertEqual(open.move(121, expanded: false), true)
-        XCTAssertNil(open.move(-200, expanded: true))
-        XCTAssertNil(open.release(-200, velocity: -2000, expanded: true))
+        XCTAssertNil(open.move(-50, expanded: true))
+        XCTAssertEqual(open.move(-55, expanded: true), false)
+        XCTAssertEqual(open.offset(-55, expanded: false, maxOffset: 500), 0)
+        XCTAssertEqual(open.offset(-85, expanded: false, maxOffset: 500), 30)
+        XCTAssertEqual(open.offset(-30, expanded: false, maxOffset: 500), 0)
+        XCTAssertNil(open.release(-85, velocity: -2000, expanded: false))
+    }
 
-        var close = AccountAvatarPullSession()
-        XCTAssertNil(close.move(-50, expanded: true))
-        XCTAssertEqual(close.move(-55, expanded: true), false)
-        XCTAssertEqual(close.remainingScroll(-55), 0)
-        XCTAssertEqual(close.remainingScroll(-85), 30)
-        XCTAssertEqual(close.remainingScroll(-30), 0)
-        XCTAssertNil(close.move(200, expanded: false))
+    func testAvatarPullFromScrolledListCountsOnlyTravelPastTop() {
+        var pull = AccountAvatarPullSession(startOffset: 300, maxOffset: 600)
+        XCTAssertEqual(pull.offset(100, expanded: false, maxOffset: 600), 200)
+        XCTAssertNil(pull.move(300, expanded: false))
+        XCTAssertEqual(pull.offset(300, expanded: false, maxOffset: 600), 0)
+        XCTAssertNil(pull.move(420, expanded: false))
+        XCTAssertEqual(pull.move(421, expanded: false), true)
+        XCTAssertEqual(pull.move(249, expanded: true), false)
+        XCTAssertEqual(pull.offset(219, expanded: false, maxOffset: 600), 30)
+        XCTAssertNil(pull.move(369, expanded: false))
+        XCTAssertEqual(pull.move(370, expanded: false), true)
+        XCTAssertNil(pull.release(370, velocity: 2000, expanded: true))
+    }
+
+    func testAvatarPullUnfinishedAndOverscrollReattachment() {
+        var pull = AccountAvatarPullSession(startOffset: 300, maxOffset: 600)
+        XCTAssertNil(pull.move(380, expanded: false))
+        XCTAssertNil(pull.release(380, velocity: 0, expanded: false))
+        let overscroll: CGFloat = 25
+        let travel = AccountAvatarPullSession.inverseResistance(overscroll)
+        XCTAssertEqual(AccountAvatarPullSession.resistance(travel), overscroll, accuracy: 0.001)
+        let caught = AccountAvatarPullSession(startOffset: -overscroll, maxOffset: 600)
+        XCTAssertEqual(caught.pull(0), travel, accuracy: 0.001)
+        let endCaught = AccountAvatarPullSession(startOffset: 625, maxOffset: 600)
+        XCTAssertEqual(endCaught.offset(0, expanded: false, maxOffset: 600), 625, accuracy: 0.001)
     }
 
     func testAvatarPullReleaseProjectionRequiresMovementAndCannotRepeat() {
@@ -27,6 +50,28 @@ final class ProfileTests: XCTestCase {
         XCTAssertNil(pull.release(-100, velocity: -2000, expanded: true))
         var close = AccountAvatarPullSession()
         XCTAssertEqual(close.release(-30, velocity: -1000, expanded: true), false)
+    }
+
+    @MainActor
+    func testAvatarStretchOwnershipAndReversalKeepCurrentProgress() {
+        let motion = AccountAvatarMotion()
+        _ = motion.begin()
+        motion.trackStretch(40)
+        XCTAssertTrue(motion.isTrackingPull)
+        XCTAssertEqual(motion.stretch, 6, accuracy: 0.001)
+        motion.drag(to: 0.4)
+        motion.toggle(to: true)
+        XCTAssertEqual(motion.target, 1)
+        motion.toggle(to: false)
+        XCTAssertEqual(motion.target, 0)
+        XCTAssertEqual(motion.progress, 0.4, accuracy: 0.001)
+        XCTAssertEqual(motion.stretch, 6, accuracy: 0.001)
+        motion.endPull()
+        XCTAssertFalse(motion.isTrackingPull)
+        _ = motion.begin()
+        XCTAssertTrue(motion.isTrackingPull)
+        XCTAssertEqual(motion.stretch, 6, accuracy: 0.001)
+        motion.settleForDisappearance()
     }
 
     func testAvatarBlurOpacityAndInvalidation() {

@@ -78,9 +78,11 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private var topInset: CGFloat = 0
     private var ownsDrag = false
     private var applyingOffset = false
+    private var updatingDrag = false
     private var startProgress: CGFloat = 0
     private var startedExpanded = false
     private var pullSession = AccountAvatarPullSession()
+    private var panOrigin: CGFloat = 0
     private var desiredOffset: CGFloat = 0
     private var measuredContentHeight: CGFloat = 0
     private var onCoverChanged: ((Bool) -> Void)?
@@ -224,28 +226,22 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         case .began:
             startedExpanded = motion.stableExpanded
             startProgress = motion.progress
-            pullSession = AccountAvatarPullSession()
-            ownsDrag = startedExpanded || (startProgress > 0) || scroll.contentOffset.y <= 1
+            panOrigin = translation
+            let maximum = max(0, scroll.contentSize.height - scroll.bounds.height)
+            // A caught avatar rebound uses its displayed stretch as the starting
+            // finger-space displacement, not a new zero-length pull.
+            let rebound = motion.stretch > 0 && scroll.contentOffset.y <= 0.5
+                ? -AccountAvatarPullSession.resistance(motion.stretch / 0.15) : scroll.contentOffset.y
+            pullSession = AccountAvatarPullSession(startOffset: rebound, maxOffset: maximum)
+            ownsDrag = startedExpanded || startProgress > 0 || scroll.contentOffset.y <= 0.5
             desiredOffset = max(0, scroll.contentOffset.y)
             if ownsDrag { startProgress = motion.begin() }
         case .changed:
-            guard ownsDrag else { return }
-            // A normal upward scroll from a collapsed header belongs to UIKit.
-            if !startedExpanded && !pullSession.didToggle && translation < 0 {
-                ownsDrag = false
-                motion.endPull()
-                return
-            }
-            if let target = pullSession.move(translation, expanded: motion.stableExpanded) {
-                motion.toggle(to: target)
-            }
-            if !pullSession.didToggle { motion.trackStretch(translation) }
-            desiredOffset = pullSession.remainingScroll(translation)
-            setOffsetIfNeeded(desiredOffset)
+            updateDrag(translation: translation)
         case .ended, .cancelled, .failed:
             guard ownsDrag else { return }
             if pan.state == .ended,
-               let target = pullSession.release(translation, velocity: pan.velocity(in: view).y, expanded: motion.stableExpanded) {
+               let target = pullSession.release(translation - panOrigin, velocity: pan.velocity(in: view).y, expanded: motion.stableExpanded) {
                 motion.toggle(to: target)
             }
             motion.endPull()
@@ -254,8 +250,33 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         }
     }
 
+    private func updateDrag(translation: CGFloat) {
+        guard !updatingDrag, !isProfileEditing else { return }
+        let travel = translation - panOrigin
+        if !ownsDrag {
+            // UIKit owns ordinary list scrolling until this same pan reaches
+            // the top. Retain the original finger-space baseline on takeover.
+            guard pullSession.pull(travel) > 0, scroll.contentOffset.y <= 0.5 else { return }
+            ownsDrag = true
+            _ = motion.begin()
+        }
+        updatingDrag = true
+        defer { updatingDrag = false }
+        if let target = pullSession.move(travel, expanded: motion.stableExpanded) {
+            motion.toggle(to: target)
+        }
+        motion.trackStretch(max(0, pullSession.pull(travel)))
+        let maximum = max(0, scroll.contentSize.height - scroll.bounds.height)
+        desiredOffset = pullSession.offset(travel, expanded: motion.stableExpanded, maxOffset: maximum)
+        setOffsetIfNeeded(desiredOffset)
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if ownsDrag && !applyingOffset { setOffsetIfNeeded(desiredOffset) }
+        guard !applyingOffset, !isProfileEditing,
+              scroll.panGestureRecognizer.state == .changed else { return }
+        // Both UIKit's callback and our pan target converge on one calculation
+        // and one guarded writer; never restore the previous event's offset.
+        updateDrag(translation: scroll.panGestureRecognizer.translation(in: view).y)
     }
 
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
