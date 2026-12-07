@@ -7,11 +7,14 @@ private struct AvatarEditorRoute: Identifiable {
     let id = UUID()
     let revision: Int
     let initialAvatar: Data?
+    let initialSource: Data?
+    let initialCrop: AvatarCropRect?
 }
 
 private struct AvatarCropRoute: Identifiable {
     let id = UUID()
     let source: Data
+    let initialCrop: AvatarCropRect?
 }
 
 @MainActor
@@ -110,7 +113,9 @@ struct ProfileView: View {
         let button = Button {
             guard avatarRoute == nil, !showNameEditor,
                   (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-            avatarRoute = AvatarEditorRoute(revision: revision, initialAvatar: state.currentProfile.avatarData)
+            let profile = state.currentProfile
+            avatarRoute = AvatarEditorRoute(revision: revision, initialAvatar: profile.avatarData,
+                                            initialSource: profile.avatarSourceData, initialCrop: profile.avatarCrop)
         } label: {
             AccountAvatar(data: state.currentProfile.avatarData).frame(width: 112, height: 112)
         }
@@ -191,6 +196,8 @@ private struct AccountAvatarEditor: View {
     let route: AvatarEditorRoute
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Data?
+    @State private var draftSource: Data?
+    @State private var draftCrop: AvatarCropRect?
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var cropRoute: AvatarCropRoute?
     @State private var busy = false
@@ -202,6 +209,8 @@ private struct AccountAvatarEditor: View {
     init(state: AppState, route: AvatarEditorRoute) {
         self.state = state; self.route = route
         _draft = State(initialValue: route.initialAvatar)
+        _draftSource = State(initialValue: route.initialSource)
+        _draftCrop = State(initialValue: route.initialCrop)
     }
     var body: some View {
         GeometryReader { geometry in
@@ -246,9 +255,12 @@ private struct AccountAvatarEditor: View {
         .onChange(of: draft) { _, _ in updateColor() }
         .onChange(of: selectedPhoto) { _, item in selectPhoto(item) }
         .sheet(item: $cropRoute) { crop in
-            AvatarCropView(source: crop.source, circularPreview: true) { cropped in
+            AvatarCropView(source: crop.source, circularPreview: true, initialCrop: crop.initialCrop) { cropped, rect in
                 guard (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
-                draft = cropped; cropRoute = nil
+                draft = cropped
+                draftSource = crop.source
+                draftCrop = rect
+                cropRoute = nil
             }
         }
         .alert("头像操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -263,7 +275,7 @@ private struct AccountAvatarEditor: View {
         else { button.buttonStyle(.plain).frame(width: 44, height: 44).background(foreground.opacity(0.15), in: Circle()) }
     }
     @ViewBuilder private var removeAvatarButton: some View {
-        let button = Button { draft = nil } label: {
+        let button = Button { draft = nil; draftSource = nil; draftCrop = nil } label: {
             Image(systemName: "minus").font(.system(size: 14, weight: .semibold))
                 .frame(width: 18, height: 18)
         }.foregroundStyle(foreground).accessibilityLabel("移除头像")
@@ -277,7 +289,9 @@ private struct AccountAvatarEditor: View {
     }
     @ViewBuilder private var customizeButton: some View {
         let button = Button {
-            if let draft { cropRoute = AvatarCropRoute(source: draft) }
+            if let source = draftSource ?? draft {
+                cropRoute = AvatarCropRoute(source: source, initialCrop: draftSource == nil ? nil : draftCrop)
+            }
         } label: {
             Text("自定义").font(.system(size: 16, weight: .medium))
                 .padding(.horizontal, 12)
@@ -311,7 +325,8 @@ private struct AccountAvatarEditor: View {
         guard !busy else { return }
         do {
             _ = try state.requireCurrentAccount(revision: route.revision)
-            let latest = ProfileDraftState.updatingAvatar(draft, in: state.currentProfile)
+            let latest = ProfileDraftState.updatingAvatar(draft, source: draftSource, crop: draftCrop,
+                                                         in: state.currentProfile)
             try state.saveLocalProfile(latest, revision: route.revision)
             dismiss()
         } catch { self.error = error.localizedDescription }
@@ -328,7 +343,7 @@ private struct AccountAvatarEditor: View {
                 let prepared = try await AvatarImageProcessor.prepare(data)
                 guard token == generation else { return }
                 _ = try state.requireCurrentAccount(revision: route.revision)
-                cropRoute = AvatarCropRoute(source: prepared)
+                cropRoute = AvatarCropRoute(source: prepared, initialCrop: nil)
             } catch {
                 guard token == generation, (try? state.requireCurrentAccount(revision: route.revision)) != nil else { return }
                 self.error = error.localizedDescription

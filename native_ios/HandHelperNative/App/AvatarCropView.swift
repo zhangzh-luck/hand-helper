@@ -5,7 +5,8 @@ import UIKit
 struct AvatarCropView: View {
     let source: Data
     let circularPreview: Bool
-    let onUse: (Data) -> Void
+    let initialCrop: AvatarCropRect?
+    let onUse: (Data, AvatarCropRect) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var zoom: CGFloat = 1
     @State private var zoomStart: CGFloat = 1
@@ -15,9 +16,11 @@ struct AvatarCropView: View {
     @State private var processing = false
     @State private var errorMessage: String?
 
-    init(source: Data, circularPreview: Bool = false, onUse: @escaping (Data) -> Void) {
+    init(source: Data, circularPreview: Bool = false, initialCrop: AvatarCropRect? = nil,
+         onUse: @escaping (Data, AvatarCropRect) -> Void) {
         self.source = source
         self.circularPreview = circularPreview
+        self.initialCrop = initialCrop
         self.onUse = onUse
     }
 
@@ -43,11 +46,19 @@ struct AvatarCropView: View {
                                 else { RoundedRectangle(cornerRadius: 18).strokeBorder(.secondary, lineWidth: 1) }
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .onAppear { viewportSide = side }
+                            .onAppear {
+                                viewportSide = side
+                                if let initialCrop, initialCrop.isValid {
+                                    restore(initialCrop.rect, image: image, side: side)
+                                }
+                            }
                             .onChange(of: side) { _, newSide in
+                                let previous = cropRect(image: image, side: viewportSide)
                                 viewportSide = newSide
-                                offset = bounded(offset, image: image, side: newSide, zoom: zoom)
-                                dragStart = offset
+                                if let previous { restore(previous, image: image, side: newSide) }
+                                else if let initialCrop, initialCrop.isValid {
+                                    restore(initialCrop.rect, image: image, side: newSide)
+                                }
                             }
                     }
                     .aspectRatio(1, contentMode: .fit)
@@ -109,20 +120,38 @@ struct AvatarCropView: View {
 
     private func finish() {
         guard !processing, let image = UIImage(data: source),
-              image.size.width > 0, image.size.height > 0, viewportSide > 1 else { return }
-        let factor = max(viewportSide / image.size.width, viewportSide / image.size.height) * zoom
-        let visibleSide = viewportSide / factor
+              let crop = cropRect(image: image, side: viewportSide) else { return }
+        processing = true
+        Task {
+            defer { processing = false }
+            do { onUse(try await AvatarImageProcessor.crop(source, normalizedRect: crop), AvatarCropRect(crop)) }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func cropRect(image: UIImage, side: CGFloat) -> CGRect? {
+        guard image.size.width > 0, image.size.height > 0, side > 1 else { return nil }
+        let factor = max(side / image.size.width, side / image.size.height) * zoom
+        let visibleSide = side / factor
         let originX = min(max((image.size.width - visibleSide) / 2 - offset.width / factor, 0),
                           image.size.width - visibleSide)
         let originY = min(max((image.size.height - visibleSide) / 2 - offset.height / factor, 0),
                           image.size.height - visibleSide)
-        let crop = CGRect(x: originX / image.size.width, y: originY / image.size.height,
-                          width: visibleSide / image.size.width, height: visibleSide / image.size.height)
-        processing = true
-        Task {
-            defer { processing = false }
-            do { onUse(try await AvatarImageProcessor.crop(source, normalizedRect: crop)) }
-            catch { errorMessage = error.localizedDescription }
-        }
+        return CGRect(x: originX / image.size.width, y: originY / image.size.height,
+                      width: visibleSide / image.size.width, height: visibleSide / image.size.height)
+    }
+
+    private func restore(_ rect: CGRect, image: UIImage, side: CGFloat) {
+        guard side > 1, image.size.width > 0, image.size.height > 0 else { return }
+        let visibleSide = min(rect.width * image.size.width, rect.height * image.size.height)
+        guard visibleSide > 0 else { return }
+        let baseFactor = max(side / image.size.width, side / image.size.height)
+        zoom = min(max(side / (visibleSide * baseFactor), 1), 5)
+        zoomStart = zoom
+        let factor = baseFactor * zoom
+        let x = ((image.size.width - visibleSide) / 2 - rect.minX * image.size.width) * factor
+        let y = ((image.size.height - visibleSide) / 2 - rect.minY * image.size.height) * factor
+        offset = bounded(CGSize(width: x, height: y), image: image, side: side, zoom: zoom)
+        dragStart = offset
     }
 }

@@ -9,16 +9,26 @@ enum ProfileDraftState {
         return result
     }
 
-    static func updatingAvatar(_ avatar: Data?, in latest: LocalProfile) -> LocalProfile {
+    static func updatingAvatar(_ avatar: Data?, source: Data? = nil, crop: AvatarCropRect? = nil,
+                               in latest: LocalProfile) -> LocalProfile {
         var result = latest
         result.avatarData = avatar
+        result.avatarSourceData = avatar == nil ? nil : source
+        result.avatarCrop = avatar == nil ? nil : crop
         return result
     }
 
     static func candidate(original: LocalProfile, name: String, avatar: Data?) -> LocalProfile {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedName = trimmed == original.resolvedDisplayName ? original.displayName : trimmed
-        return LocalProfile(displayName: savedName, avatarData: avatar)
+        var result = original
+        result.displayName = savedName
+        if avatar != original.avatarData {
+            result.avatarData = avatar
+            result.avatarSourceData = nil
+            result.avatarCrop = nil
+        }
+        return result
     }
 
     static func isDirty(original: LocalProfile, name: String, avatar: Data?) -> Bool {

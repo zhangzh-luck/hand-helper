@@ -233,6 +233,60 @@ final class ProfileTests: XCTestCase {
         XCTAssertNil(ProfileDraftState.updatingAvatar(nil, in: latest).avatarData)
     }
 
+    @MainActor
+    func testOriginalAvatarAndCropPersistAcrossRecropAndNameChange() async throws {
+        let folder = try temporaryFolder()
+        let session = ProfileTestSessionStore()
+        let account = VerifiedAccountContext()
+        session.save(cookie: "session=alice")
+        try account.confirm(username: "alice", cookie: "session=alice")
+        let store = LocalProfileStore(session: session, account: account, directory: folder)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600), format: format).image { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 600))
+            UIColor.blue.setFill(); ctx.fill(CGRect(x: 400, y: 0, width: 400, height: 600))
+        }
+        let original = try await AvatarImageProcessor.prepare(XCTUnwrap(image.jpegData(compressionQuality: 0.9)))
+        let left = CGRect(x: 0, y: 0, width: 0.75, height: 1)
+        let right = CGRect(x: 0.25, y: 0, width: 0.75, height: 1)
+        let first = try await AvatarImageProcessor.crop(original, normalizedRect: left)
+        let initial = ProfileDraftState.updatingAvatar(first, source: original, crop: AvatarCropRect(left),
+                                                       in: LocalProfile(displayName: "名称", avatarData: nil))
+        try store.save(initial)
+        let restarted = LocalProfileStore(session: session, account: account, directory: folder)
+        XCTAssertEqual(try restarted.load(), initial)
+        let source = try XCTUnwrap(restarted.load().avatarSourceData)
+        let decoded = try XCTUnwrap(UIImage(data: source))
+        XCTAssertEqual(decoded.size.width / decoded.size.height, 4.0 / 3.0, accuracy: 0.01)
+        let second = try await AvatarImageProcessor.crop(source, normalizedRect: right)
+        XCTAssertNotEqual(first, second)
+        let discarded = ProfileDraftState.updatingAvatar(second, source: source, crop: AvatarCropRect(right), in: initial)
+        XCTAssertNotEqual(discarded, initial)
+        XCTAssertEqual(try restarted.load(), initial) // Cancelling does not save the draft.
+        try restarted.save(discarded)
+        let renamed = ProfileDraftState.updatingName("新名称", in: try restarted.load())
+        try restarted.save(renamed)
+        XCTAssertEqual(try restarted.load().avatarSourceData, original)
+        XCTAssertEqual(try restarted.load().avatarCrop, AvatarCropRect(right))
+        try restarted.save(ProfileDraftState.updatingAvatar(nil, in: try restarted.load()))
+        XCTAssertNil(try restarted.load().avatarSourceData)
+        XCTAssertNil(try restarted.load().avatarCrop)
+    }
+
+    @MainActor
+    func testLegacyAvatarHasNoInventedOriginalOrCrop() throws {
+        let avatar = try sampleAvatar()
+        let json = try JSONSerialization.data(withJSONObject: ["displayName": "旧头像", "avatarData": avatar.base64EncodedString()])
+        let legacy = try JSONDecoder().decode(LocalProfile.self, from: json)
+        XCTAssertEqual(legacy.avatarData, avatar)
+        XCTAssertNil(legacy.avatarSourceData)
+        XCTAssertNil(legacy.avatarCrop)
+        let renamed = ProfileDraftState.updatingName("新名称", in: legacy)
+        XCTAssertEqual(renamed.avatarData, avatar)
+        XCTAssertNil(renamed.avatarSourceData)
+    }
+
     func testAccountLogoutConfirmationWarnsAboutUnsavedProfileChanges() {
         XCTAssertEqual(AccountSettingsAlert.logout(hasUnsavedChanges: true).title, "退出当前账号？")
         XCTAssertTrue(AccountSettingsAlert.logout(hasUnsavedChanges: true).message

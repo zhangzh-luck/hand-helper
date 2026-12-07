@@ -6,9 +6,29 @@ import ImageIO
 struct LocalProfile: Codable, Equatable {
     var displayName: String?
     var avatarData: Data?
+    var avatarSourceData: Data? = nil
+    var avatarCrop: AvatarCropRect? = nil
 
     static let empty = LocalProfile(displayName: nil, avatarData: nil)
     var resolvedDisplayName: String { displayName ?? "航的助手" }
+}
+
+struct AvatarCropRect: Codable, Equatable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+
+    init(_ rect: CGRect) {
+        x = Double(rect.minX); y = Double(rect.minY)
+        width = Double(rect.width); height = Double(rect.height)
+    }
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    var isValid: Bool {
+        [x, y, width, height].allSatisfy(\.isFinite) && x >= 0 && y >= 0 &&
+        width > 0 && height > 0 && x + width <= 1.000001 && y + height <= 1.000001
+    }
 }
 
 enum LocalProfileError: LocalizedError {
@@ -76,7 +96,20 @@ final class LocalProfileStore {
                   let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
                   width == 512, height == 512 else { throw LocalProfileError.invalidAvatar }
         }
-        let normalized = LocalProfile(displayName: name, avatarData: profile.avatarData)
+        if let source = profile.avatarSourceData {
+            guard profile.avatarData != nil, !source.isEmpty, source.count <= 15_000_000,
+                  let image = CGImageSourceCreateWithData(source as CFData, nil),
+                  let type = CGImageSourceGetType(image), CFEqual(type, "public.jpeg" as CFString),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any],
+                  let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
+                  width > 0, height > 0, max(width, height) <= 2048,
+                  let crop = profile.avatarCrop, crop.isValid else { throw LocalProfileError.invalidAvatar }
+        } else if profile.avatarCrop != nil {
+            throw LocalProfileError.invalidAvatar
+        }
+        var normalized = profile
+        normalized.displayName = name
         let data = try JSONEncoder().encode(Document(version: 1, owner: owner, profile: normalized))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try writeProtectedAtomically(data, to: file)
