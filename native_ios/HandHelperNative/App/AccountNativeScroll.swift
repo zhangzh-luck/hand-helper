@@ -103,7 +103,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
 
     private func updateHeader() {
         header.rootView = AnyView(AccountNativeAvatarHeader(motion: motion, image: image,
-            name: profile.resolvedDisplayName, editing: editing, topInset: topInset))
+            name: profile.resolvedDisplayName, editing: isProfileEditing, topInset: topInset))
     }
 
     private func layoutContent(measure: Bool) {
