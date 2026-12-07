@@ -1,11 +1,51 @@
 import SwiftUI
 import UIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+
+enum AccountAvatarBlur {
+    static let bandHeight: CGFloat = 100
+    static let radius: CGFloat = 12
+    static let maximumPixels: CGFloat = 1536
+    private static let context = CIContext()
+    static func opacity(_ progress: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (progress - 0.05) / 0.5))
+        return t * t * (3 - 2 * t)
+    }
+    static func render(_ cgImage: CGImage, targetWidth: CGFloat, displayScale: CGFloat) -> CGImage? {
+        guard targetWidth > 0, displayScale > 0, cgImage.width > 0, cgImage.height > 0 else { return nil }
+        let desired = min(maximumPixels, targetWidth * displayScale, CGFloat(max(cgImage.width, cgImage.height)))
+        let scale = desired / CGFloat(max(cgImage.width, cgImage.height))
+        let source = CIImage(cgImage: cgImage).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let extent = source.extent.integral
+        guard extent.width > 0, extent.height > 0 else { return nil }
+        let pixelsPerPoint = extent.width / targetWidth
+        let mask = CIFilter.smoothLinearGradient()
+        mask.point0 = CGPoint(x: 0, y: 0)
+        mask.point1 = CGPoint(x: 0, y: min(extent.height, bandHeight * pixelsPerPoint))
+        mask.color0 = CIColor.white
+        mask.color1 = CIColor.black
+        let filter = CIFilter.maskedVariableBlur()
+        filter.inputImage = source.clampedToExtent()
+        filter.mask = mask.outputImage
+        filter.radius = Float(radius * pixelsPerPoint)
+        guard let result = filter.outputImage?.cropped(to: extent) else { return nil }
+        return context.createCGImage(result, from: extent)
+    }
+}
+
+struct AccountAvatarBlurGeneration {
+    private(set) var value = 0
+    mutating func advance() -> Int { value &+= 1; return value }
+    func isCurrent(_ generation: Int) -> Bool { generation == value }
+}
 
 /// The settings page owns this scroll view and its delegate. No SwiftUI-owned
 /// scroll-view internals are inspected or modified.
 @available(iOS 18.0, *)
 struct AccountNativeScroll: UIViewControllerRepresentable {
     let profile: LocalProfile
+    let authenticationRevision: Int
     let editing: Bool
     let topInset: CGFloat
     let content: AnyView
@@ -16,7 +56,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AccountNativeScrollController, context: Context) {
-        controller.update(profile: profile, editing: editing, topInset: topInset, content: content,
+        controller.update(profile: profile, authenticationRevision: authenticationRevision, editing: editing, topInset: topInset, content: content,
                           onCoverChanged: onCoverChanged)
     }
 }
@@ -29,6 +69,11 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private let content = UIHostingController(rootView: AnyView(EmptyView()))
     private var profile: LocalProfile = .empty
     private var image: UIImage?
+    private var blurredImage: UIImage?
+    private var blurRevision: Int?
+    private var blurGeneration = AccountAvatarBlurGeneration()
+    private var blurTargetPixels = 0
+    private let blurQueue = DispatchQueue(label: "com.handhelper.avatar.blur", qos: .userInitiated)
     private var isProfileEditing = false
     private var topInset: CGFloat = 0
     private var ownsDrag = false
@@ -73,12 +118,17 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         }
     }
 
-    func update(profile: LocalProfile, editing: Bool, topInset: CGFloat, content: AnyView,
+    func update(profile: LocalProfile, authenticationRevision: Int, editing: Bool, topInset: CGFloat, content: AnyView,
                 onCoverChanged: @escaping (Bool) -> Void) {
         loadViewIfNeeded()
         let imageChanged = self.profile.avatarData != profile.avatarData ||
             self.profile.avatarSourceData != profile.avatarSourceData || self.profile.avatarCrop != profile.avatarCrop
-        if imageChanged || image == nil { image = Self.avatarImage(profile) }
+        let identityChanged = blurRevision != authenticationRevision
+        if imageChanged || identityChanged || image == nil {
+            image = Self.avatarImage(profile)
+            blurRevision = authenticationRevision
+            invalidateBlur()
+        }
         let beganEditing = editing && !isProfileEditing
         self.profile = profile
         isProfileEditing = editing
@@ -88,6 +138,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         self.content.rootView = content
         updateHeader()
         layoutContent(measure: true)
+        requestBlurIfNeeded()
         if beganEditing {
             ownsDrag = false
             motion.collapseForEditing()
@@ -99,11 +150,38 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         super.viewDidLayoutSubviews()
         scroll.frame = view.bounds
         layoutContent(measure: true)
+        requestBlurIfNeeded()
     }
 
     private func updateHeader() {
-        header.rootView = AnyView(AccountNativeAvatarHeader(motion: motion, image: image,
+        header.rootView = AnyView(AccountNativeAvatarHeader(motion: motion, image: image, blurredImage: blurredImage,
             name: profile.resolvedDisplayName, editing: isProfileEditing, topInset: topInset))
+    }
+
+    private func invalidateBlur() {
+        _ = blurGeneration.advance()
+        blurTargetPixels = 0
+        blurredImage = nil
+    }
+
+    private func requestBlurIfNeeded() {
+        let width = min(scroll.bounds.width, 600)
+        let scale = traitCollection.displayScale
+        let target = Int((min(AccountAvatarBlur.maximumPixels, width * scale)).rounded())
+        guard target > 0, target != blurTargetPixels, let source = image?.cgImage else { return }
+        let generation = blurGeneration.advance()
+        blurTargetPixels = target
+        blurredImage = nil
+        updateHeader()
+        let orientation = image?.imageOrientation ?? .up
+        blurQueue.async { [weak self] in
+            let result = AccountAvatarBlur.render(source, targetWidth: width, displayScale: scale)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.blurGeneration.isCurrent(generation) else { return }
+                self.blurredImage = result.map { UIImage(cgImage: $0, scale: 1, orientation: orientation) }
+                self.updateHeader()
+            }
+        }
     }
 
     private func layoutContent(measure: Bool) {
@@ -208,6 +286,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
 private struct AccountNativeAvatarHeader: View {
     @ObservedObject var motion: AccountAvatarMotion
     let image: UIImage?
+    let blurredImage: UIImage?
     let name: String
     let editing: Bool
     let topInset: CGFloat
@@ -230,6 +309,14 @@ private struct AccountNativeAvatarHeader: View {
                     }
                     .frame(width: side, height: side)
                     .background(Color(uiColor: .tertiarySystemFill))
+                    .overlay {
+                        if let blurredImage {
+                            Image(uiImage: blurredImage).resizable().scaledToFill()
+                                .frame(width: side, height: side)
+                                .opacity(AccountAvatarBlur.opacity(progress))
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
                     .overlay(alignment: .bottom) {
                         LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
                             .frame(height: side * 0.4).opacity(progress).allowsHitTesting(false)

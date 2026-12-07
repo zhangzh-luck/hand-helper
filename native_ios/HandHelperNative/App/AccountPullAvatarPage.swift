@@ -46,6 +46,7 @@ struct AccountPullAvatarPage: View {
     let logout: () -> Void
     private let settingsContent: AnyView?
     private let isEditing: Bool
+    private let authenticationRevision: Int
 
     @State private var progress: CGFloat = 0
     @State private var startProgress: CGFloat = 0
@@ -73,10 +74,11 @@ struct AccountPullAvatarPage: View {
         self.logout = logout
         self.settingsContent = nil
         self.isEditing = false
+        self.authenticationRevision = 0
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
-    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, @ViewBuilder content: () -> Content) {
+    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, authenticationRevision: Int = 0, @ViewBuilder content: () -> Content) {
         self.profile = profile
         self.profileError = nil
         self.logoutDisabled = false
@@ -85,13 +87,14 @@ struct AccountPullAvatarPage: View {
         self.logout = {}
         self.settingsContent = AnyView(content())
         self.isEditing = isEditing
+        self.authenticationRevision = authenticationRevision
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
     @ViewBuilder var body: some View {
         if let settingsContent {
             GeometryReader { viewport in
-                AccountNativeScroll(profile: profile, editing: isEditing,
+                AccountNativeScroll(profile: profile, authenticationRevision: authenticationRevision, editing: isEditing,
                                     topInset: max(0, viewport.frame(in: .global).minY),
                                     content: settingsContent) { nativePhotoIsExpanded = $0 }
             }

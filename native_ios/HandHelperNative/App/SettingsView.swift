@@ -31,7 +31,8 @@ struct SettingsView: View {
     var body: some View {
         Group {
             if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
-                AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing) { activeContent }
+                AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
+                                      authenticationRevision: state.authenticationRevision) { activeContent }
             } else {
                 ScrollViewReader { proxy in
                 ScrollView {

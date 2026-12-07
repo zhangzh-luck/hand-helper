@@ -4,6 +4,32 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
+    func testAvatarBlurOpacityAndInvalidation() {
+        XCTAssertEqual(AccountAvatarBlur.opacity(0), 0)
+        XCTAssertEqual(AccountAvatarBlur.opacity(0.05), 0)
+        XCTAssertEqual(AccountAvatarBlur.opacity(0.30), 0.5, accuracy: 0.001)
+        XCTAssertEqual(AccountAvatarBlur.opacity(0.55), 1, accuracy: 0.001)
+        var generation = AccountAvatarBlurGeneration()
+        let old = generation.advance()
+        let current = generation.advance()
+        XCTAssertFalse(generation.isCurrent(old))
+        XCTAssertTrue(generation.isCurrent(current))
+        _ = generation.advance()
+        XCTAssertFalse(generation.isCurrent(current))
+    }
+
+    func testAvatarBlurRejectsInvalidTargetAndRendersImage() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
+            UIColor.red.setFill()
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        let source = try XCTUnwrap(image.cgImage)
+        XCTAssertNil(AccountAvatarBlur.render(source, targetWidth: 0, displayScale: 2))
+        let result = try XCTUnwrap(AccountAvatarBlur.render(source, targetWidth: 64, displayScale: 1))
+        XCTAssertEqual(result.width, 64)
+        XCTAssertEqual(result.height, 64)
+    }
+
     @MainActor
     func testAvatarFingerMovementAndScrollHandoff() {
         let partial = AccountAvatarMotion.dragResult(start: 1, translation: -70)
