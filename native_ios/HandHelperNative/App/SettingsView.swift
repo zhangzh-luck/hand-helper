@@ -38,9 +38,10 @@ struct SettingsView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         staticHeader.id("settings-avatar-header")
-                        activeContent.padding(.top, 40)
+                        activeContent.padding(.top, isEditing ? 14 : 40)
                     }
                     .frame(maxWidth: 600).frame(maxWidth: .infinity)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isEditing)
                 }
                 .modifier(AccountSoftScrollEdge())
                 .onChange(of: isEditing) { _, editing in
@@ -58,8 +59,14 @@ struct SettingsView: View {
                     Button { endEditing() } label: { Image(systemName: "xmark") }.accessibilityLabel("取消")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { saveProfile() } label: { Image(systemName: "checkmark") }
-                        .foregroundStyle(brand).disabled(!canSave).accessibilityLabel("确认")
+                    if #available(iOS 26.0, *) {
+                        Button { saveProfile() } label: { Image(systemName: "checkmark") }
+                            .buttonStyle(.borderedProminent).tint(brand)
+                            .disabled(!canSave).accessibilityLabel("确认")
+                    } else {
+                        Button { saveProfile() } label: { Image(systemName: "checkmark") }
+                            .foregroundStyle(brand).disabled(!canSave).accessibilityLabel("确认")
+                    }
                 }
             } else {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -112,10 +119,12 @@ struct SettingsView: View {
             .frame(width: 112, height: 112)
             .background(Color(uiColor: .tertiarySystemFill)).clipShape(Circle())
             .accessibilityLabel("个人头像")
-            Text(state.currentProfile.resolvedDisplayName)
-                .font(.title.bold()).multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-                .opacity(isEditing ? 0 : 1).accessibilityHidden(isEditing)
+            if !isEditing {
+                Text(state.currentProfile.resolvedDisplayName)
+                    .font(.title.bold()).multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+                    .transition(.opacity)
+            }
         }
         .padding(.top, 32)
         .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
@@ -131,7 +140,12 @@ struct SettingsView: View {
 
     private var editContent: some View {
         VStack(spacing: 16) {
-            Button("更改头像") { openAvatarEditor() }
+            if #available(iOS 26.0, *) {
+                Button("更改头像") { openAvatarEditor() }
+                    .foregroundStyle(brand).buttonStyle(.glass).buttonBorderShape(.capsule)
+            } else {
+                Button("更改头像") { openAvatarEditor() }.foregroundStyle(brand)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 TextField("显示名称", text: $editName)
                     .textContentType(.nickname).autocorrectionDisabled().padding(16)

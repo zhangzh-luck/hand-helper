@@ -129,7 +129,9 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
             blurRevision = authenticationRevision
             invalidateBlur()
         }
+        let editingChanged = editing != isProfileEditing
         let beganEditing = editing && !isProfileEditing
+        let previousContentFrame = content.view.frame
         self.profile = profile
         isProfileEditing = editing
         if !editing { scroll.contentInset.bottom = 0; scroll.verticalScrollIndicatorInsets.bottom = 0 }
@@ -138,6 +140,15 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         self.content.rootView = content
         updateHeader()
         layoutContent(measure: true)
+        if editingChanged && motion.progress < 0.001 && !UIAccessibility.isReduceMotionEnabled {
+            let targetFrame = content.view.frame
+            var startFrame = targetFrame
+            startFrame.origin.y = previousContentFrame.origin.y
+            content.view.frame = startFrame
+            UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut, .allowUserInteraction]) {
+                self.content.view.frame = targetFrame
+            }
+        }
         requestBlurIfNeeded()
         if beganEditing {
             ownsDrag = false
@@ -192,10 +203,10 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         let rect = (profile.resolvedDisplayName as NSString).boundingRect(
             with: CGSize(width: max(1, width - 64), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
-        let defaultHeight = 160 + max(28, ceil(rect.height))
+        let defaultHeight = isProfileEditing ? 144 : 160 + max(28, ceil(rect.height))
         let expandedHeight = max(defaultHeight, width - topInset)
         let headerHeight = defaultHeight + (expandedHeight - defaultHeight) * motion.progress
-        let spacing = 40 - 16 * motion.progress
+        let spacing = isProfileEditing ? 14 : 40 - 16 * motion.progress
         if measure {
             measuredContentHeight = content.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
         }
