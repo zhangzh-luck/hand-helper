@@ -131,7 +131,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         }
         let editingChanged = editing != isProfileEditing
         let beganEditing = editing && !isProfileEditing
-        let previousContentFrame = content.view.frame
+        let previousContentFrame = self.content.view.frame
         self.profile = profile
         isProfileEditing = editing
         if !editing { scroll.contentInset.bottom = 0; scroll.verticalScrollIndicatorInsets.bottom = 0 }
@@ -141,10 +141,10 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         updateHeader()
         layoutContent(measure: true)
         if editingChanged && motion.progress < 0.001 && !UIAccessibility.isReduceMotionEnabled {
-            let targetFrame = content.view.frame
+            let targetFrame = self.content.view.frame
             var startFrame = targetFrame
             startFrame.origin.y = previousContentFrame.origin.y
-            content.view.frame = startFrame
+            self.content.view.frame = startFrame
             UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut, .allowUserInteraction]) {
                 self.content.view.frame = targetFrame
             }
