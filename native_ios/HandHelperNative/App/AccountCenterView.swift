@@ -24,8 +24,6 @@ struct ProfileView: View {
     let presentation: ProfilePresentation
     @Environment(\.dismiss) private var dismiss
     @Environment(\.settingsNavigator) private var settingsNavigator
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var avatarNamespace
     @State private var avatarRoute: AvatarEditorRoute?
     @State private var showNameEditor = false
     @State private var showLogout = false
@@ -42,8 +40,9 @@ struct ProfileView: View {
             if presentation == .sheet { NavigationStack { content } }
             else { content }
         }
-        .fullScreenCover(item: $avatarRoute) { route in
-            avatarDestination(route)
+        .sheet(item: $avatarRoute) { route in
+            AccountAvatarEditor(state: state, route: route)
+                .modifier(AccountAvatarSheetSizing(isCrop: false))
         }
         .sheet(isPresented: $showNameEditor) {
             AccountNameEditor(state: state, revision: revision)
@@ -109,8 +108,8 @@ struct ProfileView: View {
         }
     }
 
-    @ViewBuilder private var avatarButton: some View {
-        let button = Button {
+    private var avatarButton: some View {
+        Button {
             guard avatarRoute == nil, !showNameEditor,
                   (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
             let profile = state.currentProfile
@@ -120,16 +119,23 @@ struct ProfileView: View {
             AccountAvatar(data: state.currentProfile.avatarData).frame(width: 112, height: 112)
         }
         .buttonStyle(.plain).accessibilityLabel("编辑头像")
-        if #available(iOS 18.0, *) {
-            button.matchedTransitionSource(id: "account.avatar", in: avatarNamespace)
-        } else { button }
     }
+}
 
-    @ViewBuilder private func avatarDestination(_ route: AvatarEditorRoute) -> some View {
-        let editor = AccountAvatarEditor(state: state, route: route)
-        if #available(iOS 18.0, *), !reduceMotion {
-            editor.navigationTransition(.zoom(sourceID: "account.avatar", in: avatarNamespace))
-        } else { editor }
+private struct AccountAvatarSheetSizing: ViewModifier {
+    let isCrop: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                if isCrop { content.presentationSizing(.page) }
+                else { content.presentationSizing(.form) }
+            } else {
+                content.presentationDetents([.large])
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -262,6 +268,7 @@ private struct AccountAvatarEditor: View {
                 draftCrop = rect
                 cropRoute = nil
             }
+            .modifier(AccountAvatarSheetSizing(isCrop: true))
         }
         .alert("头像操作失败", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("确定", role: .cancel) {}
