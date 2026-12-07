@@ -80,11 +80,11 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private var applyingOffset = false
     private var startProgress: CGFloat = 0
     private var startedExpanded = false
+    private var pullSession = AccountAvatarPullSession()
     private var desiredOffset: CGFloat = 0
     private var measuredContentHeight: CGFloat = 0
     private var onCoverChanged: ((Bool) -> Void)?
     private var isOverPhoto = false
-    private let distance: CGFloat = 140
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -222,22 +222,33 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         let translation = pan.translation(in: view).y
         switch pan.state {
         case .began:
-            startProgress = motion.begin()
             startedExpanded = motion.stableExpanded
+            startProgress = motion.progress
+            pullSession = AccountAvatarPullSession()
             ownsDrag = startedExpanded || (startProgress > 0) || scroll.contentOffset.y <= 1
             desiredOffset = max(0, scroll.contentOffset.y)
+            if ownsDrag { startProgress = motion.begin() }
         case .changed:
             guard ownsDrag else { return }
             // A normal upward scroll from a collapsed header belongs to UIKit.
-            if startProgress <= 0.001 && translation < 0 { ownsDrag = false; return }
-            let result = AccountAvatarMotion.dragResult(start: startProgress, translation: translation, distance: distance)
-            motion.drag(to: result.progress)
-            desiredOffset = result.remainingScroll
+            if !startedExpanded && !pullSession.didToggle && translation < 0 {
+                ownsDrag = false
+                motion.endPull()
+                return
+            }
+            if let target = pullSession.move(translation, expanded: motion.stableExpanded) {
+                motion.toggle(to: target)
+            }
+            if !pullSession.didToggle { motion.trackStretch(translation) }
+            desiredOffset = pullSession.remainingScroll(translation)
             setOffsetIfNeeded(desiredOffset)
         case .ended, .cancelled, .failed:
             guard ownsDrag else { return }
-            let speed = pan.state == .ended ? pan.velocity(in: view).y : 0
-            motion.finish(startedExpanded: startedExpanded, start: startProgress, fingerVelocity: speed)
+            if pan.state == .ended,
+               let target = pullSession.release(translation, velocity: pan.velocity(in: view).y, expanded: motion.stableExpanded) {
+                motion.toggle(to: target)
+            }
+            motion.endPull()
             ownsDrag = false
         default: break
         }
@@ -307,8 +318,8 @@ private struct AccountNativeAvatarHeader: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let progress = motion.progress
-            let side = 112 + (width - 112) * progress
-            let imageY = 88 * (1 - progress) + (width / 2 - topInset) * progress
+            let side = 112 + (width - 112) * progress + motion.stretch * 0.15
+            let imageY = 88 * (1 - progress) + (width / 2 - topInset) * progress + motion.stretch * 0.6
             let nameX = width / 2 * (1 - progress) + (16 + titleSize.width / 2) * progress
             let defaultNameY = 160 + max(titleSize.height, 28) / 2
             let expandedNameY = width - topInset - 18 - max(titleSize.height, 28) / 2

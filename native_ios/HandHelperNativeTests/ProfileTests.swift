@@ -4,6 +4,31 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
+    func testAvatarPullTriggersOnceDuringGestureAndTransfersRemainingScroll() {
+        var open = AccountAvatarPullSession()
+        XCTAssertNil(open.move(120, expanded: false))
+        XCTAssertEqual(open.move(121, expanded: false), true)
+        XCTAssertNil(open.move(-200, expanded: true))
+        XCTAssertNil(open.release(-200, velocity: -2000, expanded: true))
+
+        var close = AccountAvatarPullSession()
+        XCTAssertNil(close.move(-50, expanded: true))
+        XCTAssertEqual(close.move(-55, expanded: true), false)
+        XCTAssertEqual(close.remainingScroll(-55), 0)
+        XCTAssertEqual(close.remainingScroll(-85), 30)
+        XCTAssertEqual(close.remainingScroll(-30), 0)
+        XCTAssertNil(close.move(200, expanded: false))
+    }
+
+    func testAvatarPullReleaseProjectionRequiresMovementAndCannotRepeat() {
+        var pull = AccountAvatarPullSession()
+        XCTAssertNil(pull.release(0, velocity: 4000, expanded: false))
+        XCTAssertEqual(pull.release(40, velocity: 1500, expanded: false), true)
+        XCTAssertNil(pull.release(-100, velocity: -2000, expanded: true))
+        var close = AccountAvatarPullSession()
+        XCTAssertEqual(close.release(-30, velocity: -1000, expanded: true), false)
+    }
+
     func testAvatarBlurOpacityAndInvalidation() {
         XCTAssertEqual(AccountAvatarBlur.opacity(0), 0)
         XCTAssertEqual(AccountAvatarBlur.opacity(0.05), 0)
