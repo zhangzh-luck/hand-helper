@@ -29,7 +29,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private let content = UIHostingController(rootView: AnyView(EmptyView()))
     private var profile: LocalProfile = .empty
     private var image: UIImage?
-    private var editing = false
+    private var isProfileEditing = false
     private var topInset: CGFloat = 0
     private var ownsDrag = false
     private var applyingOffset = false
@@ -79,9 +79,9 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         let imageChanged = self.profile.avatarData != profile.avatarData ||
             self.profile.avatarSourceData != profile.avatarSourceData || self.profile.avatarCrop != profile.avatarCrop
         if imageChanged || image == nil { image = Self.avatarImage(profile) }
-        let beganEditing = editing && !self.editing
+        let beganEditing = editing && !isProfileEditing
         self.profile = profile
-        self.editing = editing
+        isProfileEditing = editing
         if !editing { scroll.contentInset.bottom = 0; scroll.verticalScrollIndicatorInsets.bottom = 0 }
         self.topInset = topInset
         self.onCoverChanged = onCoverChanged
@@ -129,7 +129,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     }
 
     @objc private func panChanged(_ pan: UIPanGestureRecognizer) {
-        guard !editing else { return }
+        guard !isProfileEditing else { return }
         let translation = pan.translation(in: view).y
         switch pan.state {
         case .began:
@@ -171,7 +171,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     }
 
     @objc private func keyboardChanged(_ notification: Notification) {
-        guard editing, let window = view.window,
+        guard isProfileEditing, let window = view.window,
               let screenFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let frame = view.convert(window.convert(screenFrame, from: window.screen.coordinateSpace), from: window)
         let overlap = view.bounds.intersection(frame)
