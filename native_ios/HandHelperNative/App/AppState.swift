@@ -12,6 +12,19 @@ enum AppTab: Int, CaseIterable, Hashable {
         }
     }
 
+    var tabBarTitle: String {
+        self == .timetable ? "课表" : title
+    }
+
+    var tabBarIconName: String {
+        switch self {
+        case .today: "Life"
+        case .timetable: "Schedule"
+        case .analysis: "Analytics"
+        case .settings: "Profile"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .today: "house"

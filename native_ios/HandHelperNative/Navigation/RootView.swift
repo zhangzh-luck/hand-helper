@@ -411,9 +411,12 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
                     manualCourseEditor: manualCourseEditor ?? ManualCourseEditorCoordinator(),
                     deleteConfirmation: deleteConfirmation ?? DestructiveConfirmationCoordinator()))
             }
-            controller.tabBarItem = UITabBarItem(title: useSidebar ? tab.title : nil,
-                                                 image: UIImage(systemName: tab.symbol), tag: tab.rawValue)
-            controller.tabBarItem.accessibilityLabel = tab.title
+            controller.tabBarItem = UITabBarItem(
+                title: tab.tabBarTitle,
+                image: UIImage(named: "\(tab.tabBarIconName)_normal")?.withRenderingMode(.alwaysTemplate),
+                selectedImage: UIImage(named: "\(tab.tabBarIconName)_selected")?.withRenderingMode(.alwaysTemplate))
+            controller.tabBarItem.tag = tab.rawValue
+            controller.tabBarItem.accessibilityLabel = tab.tabBarTitle
             return controller
         }
         if #available(iOS 18.0, *), useSidebar {
@@ -459,10 +462,6 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
     private func configureAppearance() {
         let appearance = UITabBarAppearance()
         appearance.configureWithDefaultBackground()
-        for itemAppearance in [appearance.stackedLayoutAppearance, appearance.inlineLayoutAppearance, appearance.compactInlineLayoutAppearance] {
-            itemAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor.clear]
-            itemAppearance.selected.titleTextAttributes = [.foregroundColor: UIColor.clear]
-        }
         tabBar.standardAppearance = appearance
         tabBar.scrollEdgeAppearance = appearance
         tabBar.tintColor = UIColor.systemBlue
@@ -512,10 +511,19 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
         guard !hasConfiguredHomeAvatar || configuredHomeAvatarData != avatarData else { return false }
         configuredHomeAvatarData = avatarData
         hasConfiguredHomeAvatar = true
-        let image = state.homeAvatar?.withRenderingMode(.alwaysOriginal) ?? UIImage(systemName: AppTab.today.symbol)
-        viewControllers?.first?.tabBarItem.image = image
-        viewControllers?.first?.tabBarItem.selectedImage = state.homeAvatar?.withRenderingMode(.alwaysOriginal)
+        let images = Self.homeTabImages(avatar: state.homeAvatar)
+        viewControllers?.first?.tabBarItem.image = images.normal
+        viewControllers?.first?.tabBarItem.selectedImage = images.selected
         return true
+    }
+
+    static func homeTabImages(avatar: UIImage?) -> (normal: UIImage?, selected: UIImage?) {
+        if let avatar {
+            let image = avatar.withRenderingMode(.alwaysOriginal)
+            return (image, image)
+        }
+        return (UIImage(named: "Life_normal")?.withRenderingMode(.alwaysTemplate),
+                UIImage(named: "Life_selected")?.withRenderingMode(.alwaysTemplate))
     }
 
     func tabBarController(_ tabBarController: UITabBarController,

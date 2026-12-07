@@ -208,7 +208,7 @@ final class FoundationTests: XCTestCase {
 
         if #available(iOS 18.0, *) {
             XCTAssertEqual(controller.mode, .tabSidebar)
-            XCTAssertEqual(original.compactMap { $0.tabBarItem.title }, AppTab.allCases.map(\.title))
+            XCTAssertEqual(original.compactMap { $0.tabBarItem.title }, AppTab.allCases.map(\.tabBarTitle))
         }
 
         state.selectedTab = .analysis
@@ -223,10 +223,29 @@ final class FoundationTests: XCTestCase {
         let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
         let controller = NativeTabController(state: state, deviceIdiom: .phone)
         XCTAssertFalse(NativeTabController.supportsIPadSidebar(deviceIdiom: .phone))
-        XCTAssertTrue(try XCTUnwrap(controller.viewControllers).allSatisfy { $0.tabBarItem.title == nil })
+        let items = try XCTUnwrap(controller.viewControllers).map { $0.tabBarItem! }
+        XCTAssertEqual(items.compactMap(\.title), ["生活", "课表", "分析", "我的"])
+        for item in items {
+            XCTAssertEqual(try XCTUnwrap(item.image).renderingMode, .alwaysTemplate)
+            XCTAssertEqual(try XCTUnwrap(item.selectedImage).renderingMode, .alwaysTemplate)
+        }
         if #available(iOS 18.0, *) {
             XCTAssertNotEqual(controller.mode, .tabSidebar)
         }
+    }
+
+    @MainActor
+    func testHomeTabImagesUseOriginalAvatarAndRestoreBothTemplateIcons() throws {
+        let avatar = UIGraphicsImageRenderer(size: CGSize(width: 28, height: 28)).image { context in
+            UIColor.red.setFill()
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 28, height: 28))
+        }
+        let personal = NativeTabController.homeTabImages(avatar: avatar)
+        XCTAssertEqual(try XCTUnwrap(personal.normal).renderingMode, .alwaysOriginal)
+        XCTAssertEqual(try XCTUnwrap(personal.selected).renderingMode, .alwaysOriginal)
+        let fallback = NativeTabController.homeTabImages(avatar: nil)
+        XCTAssertEqual(try XCTUnwrap(fallback.normal).renderingMode, .alwaysTemplate)
+        XCTAssertEqual(try XCTUnwrap(fallback.selected).renderingMode, .alwaysTemplate)
     }
 
     @MainActor
