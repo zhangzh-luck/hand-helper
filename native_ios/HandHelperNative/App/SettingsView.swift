@@ -7,37 +7,83 @@ struct SettingsView: View {
     @Environment(\.settingsNavigator) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var avatarImageCache = SettingsAvatarImageCache()
+    @StateObject private var editorAvatarCache = SettingsAvatarImageCache()
     @State private var showLogout = false
     @State private var logoutRequested = false
+    @State private var editDraft: LocalProfile?
+    @State private var initialProfile: LocalProfile?
+    @State private var editName = ""
+    @State private var editRevision = 0
+    @State private var avatarRoute: AvatarEditorRoute?
+    @State private var saving = false
+    @State private var editError: String?
+    @Environment(\.colorScheme) private var colorScheme
+    private var isEditing: Bool { editDraft != nil }
+    private var brand: Color {
+        colorScheme == .dark ? Color(red: 166 / 255, green: 154 / 255, blue: 242 / 255)
+                             : Color(red: 112 / 255, green: 101 / 255, blue: 196 / 255)
+    }
+    private var canSave: Bool {
+        let name = editName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !saving && !name.isEmpty && name.utf16.count <= 64
+    }
 
     var body: some View {
         Group {
             if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
-                AccountPullAvatarPage(profile: state.currentProfile) { settingsContent }
+                AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing) { activeContent }
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        staticHeader
-                        settingsContent.padding(.top, 40)
+                        staticHeader.id("settings-avatar-header")
+                        activeContent.padding(.top, 40)
                     }
                     .frame(maxWidth: 600).frame(maxWidth: .infinity)
                 }
                 .modifier(AccountSoftScrollEdge())
+                .onChange(of: isEditing) { _, editing in
+                    if editing { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("settings-avatar-header", anchor: .top) } }
+                }
+                }
             }
         }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("编辑") {
-                    let revision = state.authenticationRevision
-                    guard (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
-                    navigator?.push(title: "", allowsProfileEditorSwipe: true) {
-                        ProfileUnifiedEditor(state: state, revision: revision)
-                    }
+            if isEditing {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { endEditing() } label: { Image(systemName: "xmark") }.accessibilityLabel("取消")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { saveProfile() } label: { Image(systemName: "checkmark") }
+                        .foregroundStyle(brand).disabled(!canSave).accessibilityLabel("确认")
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("编辑") { beginEditing() }
                 }
             }
+        }
+        .sheet(item: $avatarRoute) { route in
+            AccountAvatarEditor(state: state, route: route) { avatar, source, crop in
+                guard let draft = editDraft, (try? state.requireCurrentAccount(revision: editRevision)) != nil else { return }
+                editDraft = ProfileDraftState.updatingAvatar(avatar, source: source, crop: crop, in: draft)
+            }
+            .modifier(AccountAvatarSheetSizing(isCrop: false))
+        }
+        .alert("保存失败", isPresented: Binding(get: { editError != nil }, set: { if !$0 { editError = nil } })) {
+            Button("确定", role: .cancel) {}
+        } message: { Text(editError ?? "") }
+        .onChange(of: state.authenticationRevision) { _, revision in
+            if isEditing && revision != editRevision { endEditing() }
+        }
+        .onChange(of: state.selectedTab) { _, tab in
+            if tab != .settings && isEditing { endEditing() }
+        }
+        .onDisappear {
+            if avatarRoute == nil && isEditing { endEditing() }
         }
         .alert("退出当前账号？", isPresented: $showLogout) {
             Button("取消", role: .cancel) {}
@@ -50,12 +96,13 @@ struct SettingsView: View {
         } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
         .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
         .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
+        .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
     }
 
     private var staticHeader: some View {
         VStack(spacing: 16) {
             Group {
-                if let image = avatarImageCache.image {
+                if let image = isEditing ? editorAvatarCache.image : avatarImageCache.image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().foregroundStyle(.secondary)
@@ -67,9 +114,74 @@ struct SettingsView: View {
             Text(state.currentProfile.resolvedDisplayName)
                 .font(.title.bold()).multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
+                .opacity(isEditing ? 0 : 1).accessibilityHidden(isEditing)
         }
         .padding(.top, 32)
         .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
+    }
+
+    private var activeContent: some View {
+        ZStack {
+            if isEditing { editContent.transition(.opacity) }
+            else { settingsContent.transition(.opacity) }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isEditing)
+    }
+
+    private var editContent: some View {
+        VStack(spacing: 16) {
+            Button("更改头像") { openAvatarEditor() }
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("显示名称", text: $editName)
+                    .textContentType(.nickname).autocorrectionDisabled().padding(16)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                Text("头像和显示名称仅保存在此设备。")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+        }
+        .padding(.horizontal, 20).padding(.bottom, 32)
+    }
+
+    private func beginEditing() {
+        let revision = state.authenticationRevision
+        guard !isEditing, (try? state.requireCurrentAccount(revision: revision)) != nil else { return }
+        let profile = state.currentProfile
+        editRevision = revision
+        initialProfile = profile
+        editName = profile.resolvedDisplayName
+        editorAvatarCache.update(data: profile.avatarData)
+        state.isSettingsProfileEditing = true
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { editDraft = profile }
+    }
+
+    private func endEditing() {
+        avatarRoute = nil
+        initialProfile = nil
+        saving = false
+        editError = nil
+        state.isSettingsProfileEditing = false
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { editDraft = nil }
+    }
+
+    private func openAvatarEditor() {
+        guard let draft = editDraft, avatarRoute == nil,
+              (try? state.requireCurrentAccount(revision: editRevision)) != nil else { return }
+        avatarRoute = AvatarEditorRoute(revision: editRevision, initialAvatar: draft.avatarData,
+                                        initialSource: draft.avatarSourceData, initialCrop: draft.avatarCrop)
+    }
+
+    private func saveProfile() {
+        guard canSave, let draft = editDraft, let original = initialProfile else { return }
+        saving = true
+        do {
+            _ = try state.requireCurrentAccount(revision: editRevision)
+            let result = ProfileDraftState.unifiedCandidate(draft: draft, name: editName, original: original)
+            try state.saveLocalProfile(result, revision: editRevision)
+            endEditing()
+        } catch {
+            saving = false
+            editError = error.localizedDescription
+        }
     }
 
     private var settingsContent: some View {

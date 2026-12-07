@@ -45,12 +45,14 @@ struct AccountPullAvatarPage: View {
     let openName: () -> Void
     let logout: () -> Void
     private let settingsContent: AnyView?
+    private let isEditing: Bool
 
     @State private var progress: CGFloat = 0
     @State private var startProgress: CGFloat = 0
     @State private var startOffset: CGFloat = 0
     @State private var isTracking = false
     @State private var canTrackAvatar = false
+    @State private var nativePhotoIsExpanded = false
     @State private var titleSize: CGSize = .zero
     @State private var avatarImage: UIImage?
     @State private var isExpanded = false
@@ -70,10 +72,11 @@ struct AccountPullAvatarPage: View {
         self.openName = openName
         self.logout = logout
         self.settingsContent = nil
+        self.isEditing = false
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
-    init<Content: View>(profile: LocalProfile, @ViewBuilder content: () -> Content) {
+    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, @ViewBuilder content: () -> Content) {
         self.profile = profile
         self.profileError = nil
         self.logoutDisabled = false
@@ -81,10 +84,24 @@ struct AccountPullAvatarPage: View {
         self.openName = {}
         self.logout = {}
         self.settingsContent = AnyView(content())
+        self.isEditing = isEditing
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if let settingsContent {
+            GeometryReader { viewport in
+                AccountNativeScroll(profile: profile, editing: isEditing,
+                                    topInset: max(0, viewport.frame(in: .global).minY),
+                                    content: settingsContent) { nativePhotoIsExpanded = $0 }
+            }
+            .toolbarColorScheme(nativePhotoIsExpanded ? .dark : nil, for: .navigationBar)
+        } else {
+            legacyBody
+        }
+    }
+
+    private var legacyBody: some View {
         GeometryReader { viewport in
             let width = min(max(0, viewport.size.width), 600)
             let imageSide = width
@@ -93,10 +110,12 @@ struct AccountPullAvatarPage: View {
             let expandedHeight = max(defaultHeight, imageSide - topInset)
             let headerHeight = defaultHeight + (expandedHeight - defaultHeight) * progress
 
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
                     header(width: width, imageSide: imageSide, topInset: topInset,
                            height: headerHeight)
+                        .id("settings-avatar-header")
                         .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
                     if let settingsContent {
                         settingsContent.padding(.top, 40 - 16 * progress)
@@ -125,13 +144,14 @@ struct AccountPullAvatarPage: View {
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, offset in
-                guard isTracking, canTrackAvatar else { return }
+                guard !isEditing, isTracking, canTrackAvatar else { return }
                 let delta = startOffset - offset
                 if !startedExpanded && offset >= 0 { progress = 0; return }
                 progress = min(1, max(0, startProgress + delta / pullDistance))
             }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting {
+                    guard !isEditing else { return }
                     isTracking = true
                     startedExpanded = isExpanded
                     startProgress = progress
@@ -159,6 +179,18 @@ struct AccountPullAvatarPage: View {
             .onChange(of: profile.avatarData) { _, _ in loadAvatar() }
             .onChange(of: profile.avatarSourceData) { _, _ in loadAvatar() }
             .onChange(of: profile.avatarCrop) { _, _ in loadAvatar() }
+            .onChange(of: isEditing) { _, editing in
+                if editing {
+                    isTracking = false
+                    canTrackAvatar = false
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        progress = 0
+                        isExpanded = false
+                        proxy.scrollTo("settings-avatar-header", anchor: .top)
+                    }
+                }
+            }
+            }
         }
         .toolbarColorScheme(progress > 0.5 ? .dark : nil, for: .navigationBar)
         .toolbar {
@@ -180,7 +212,7 @@ struct AccountPullAvatarPage: View {
         let nameX = width / 2 * (1 - progress) + (16 + titleSize.width / 2) * progress
         return ZStack(alignment: .topLeading) {
             Button {
-                guard !isTracking else { return }
+                guard !isTracking, !isEditing else { return }
                 if settingsContent == nil { openAvatar() }
                 else { withAnimation(.spring(duration: 0.35, bounce: 0.08)) { progress = 1; isExpanded = true } }
             } label: {
@@ -196,6 +228,7 @@ struct AccountPullAvatarPage: View {
                 .clipShape(RoundedRectangle(cornerRadius: side / 2 * (1 - progress), style: .circular))
             }
             .buttonStyle(.plain).accessibilityLabel(settingsContent == nil ? "编辑头像" : "展开头像")
+            .allowsHitTesting(!isEditing)
             .position(x: width / 2, y: imageY)
 
             Button {
@@ -216,6 +249,8 @@ struct AccountPullAvatarPage: View {
             }
             .buttonStyle(.plain)
             .allowsHitTesting(settingsContent == nil)
+            .opacity(isEditing ? 0 : 1)
+            .accessibilityHidden(isEditing)
             .accessibilityLabel(settingsContent == nil ? "编辑名称，\(profile.resolvedDisplayName)" : profile.resolvedDisplayName)
             .position(x: nameX, y: defaultNameY * (1 - progress) + expandedNameY * progress)
         }

@@ -4,6 +4,29 @@ import UIKit
 @testable import HandHelperNative
 
 final class ProfileTests: XCTestCase {
+    @MainActor
+    func testAvatarFingerMovementAndScrollHandoff() {
+        let partial = AccountAvatarMotion.dragResult(start: 1, translation: -70)
+        XCTAssertEqual(partial.progress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(partial.remainingScroll, 0, accuracy: 0.001)
+        let handoff = AccountAvatarMotion.dragResult(start: 1, translation: -175)
+        XCTAssertEqual(handoff.progress, 0, accuracy: 0.001)
+        XCTAssertEqual(handoff.remainingScroll, 35, accuracy: 0.001)
+        let reversed = AccountAvatarMotion.dragResult(start: 1, translation: -35)
+        XCTAssertEqual(reversed.progress, 0.75, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testAvatarMotionNewGestureStartsFromCurrentValue() {
+        let motion = AccountAvatarMotion()
+        motion.drag(to: 0.4)
+        motion.expandFromTap()
+        XCTAssertEqual(motion.begin(), 0.4, accuracy: 0.001)
+        motion.drag(to: 0.3)
+        XCTAssertEqual(motion.progress, 0.3, accuracy: 0.001)
+        motion.stop()
+    }
+
     func testAvatarSnapThresholdsAndVelocityProjection() {
         XCTAssertFalse(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.34, velocity: nil))
         XCTAssertTrue(AccountAvatarSnap.target(startedExpanded: false, startProgress: 0, progress: 0.35, velocity: nil))

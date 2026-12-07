@@ -107,6 +107,7 @@ final class AppState: ObservableObject {
     @Published var selectedTab: AppTab = .today
     @Published private(set) var appearance: AppearanceMode
     @Published var isDetailPresented = false
+    @Published var isSettingsProfileEditing = false
     @Published private(set) var activeNavigationDestinationTokens: [AppTab: Set<UUID>] = [:]
     @Published private(set) var currentProfile: LocalProfile = .empty
     @Published private(set) var profileError: String?
@@ -807,6 +808,7 @@ final class AppState: ObservableObject {
     }
 
     func logout() async {
+        isSettingsProfileEditing = false
         let cookie = sessionStore.cookie
         authenticationGeneration += 1
         (api as? APIClient)?.invalidatePendingSessionRequests()
@@ -839,6 +841,7 @@ final class AppState: ObservableObject {
     }
 
     func handleUnauthorized() {
+        isSettingsProfileEditing = false
         authenticationGeneration += 1
         (api as? APIClient)?.invalidatePendingSessionRequests()
         timetableUploadCancellation?()

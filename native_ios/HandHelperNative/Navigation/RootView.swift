@@ -374,6 +374,8 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
     private var suppressKeyboardTabBarUpdates = false
     private var detailPresented = false
     private var navigationDestinationPresented = false
+    private var settingsProfileEditing = false
+    private var settingsEditOwnsVisibility = false
     private var configuredHomeAvatarData: Data?
     private var hasConfiguredHomeAvatar = false
 
@@ -503,6 +505,10 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
             navigationDestinationPresented = state.shouldHideTabBarForNavigation
             updateTabVisibility()
         }
+        if settingsProfileEditing != state.isSettingsProfileEditing {
+            settingsProfileEditing = state.isSettingsProfileEditing
+            updateTabVisibility()
+        }
         applyHomeTabImageIfNeeded(state: state)
     }
 
@@ -551,7 +557,20 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
         // `hidesBottomBarWhenPushed`. Manual visibility changes would interrupt an
         // interactive pop (including a cancelled edge swipe), so leave it to UIKit.
         if selectedSettingsNavigationController?.isShowingSecondaryPage == true { return }
-        let shouldHide = detailPresented || navigationDestinationPresented || keyboardCoversBottom
+        let editing = selectedIndex == AppTab.settings.rawValue && settingsProfileEditing
+        let shouldHide = editing || detailPresented || navigationDestinationPresented || keyboardCoversBottom
+        if editing || settingsEditOwnsVisibility {
+            if #available(iOS 18.0, *) {
+                if isTabBarHidden != shouldHide { setTabBarHidden(shouldHide, animated: true) }
+            } else {
+                tabBar.isHidden = shouldHide
+            }
+            // Keep ownership while another active reason still hides the bar;
+            // otherwise a keyboard dismissal could update only tabBar.isHidden
+            // and leave the controller's iOS 18 visibility state stale.
+            settingsEditOwnsVisibility = shouldHide
+            return
+        }
         guard tabBar.isHidden != shouldHide else { return }
         // UIKit owns the child safe-area inset. Change that ownership atomically so a
         // SwiftUI push/pop cannot briefly render one frame with the old inset.

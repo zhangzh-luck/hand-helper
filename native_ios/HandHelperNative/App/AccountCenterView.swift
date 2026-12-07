@@ -3,7 +3,7 @@ import PhotosUI
 import UIKit
 import CoreImage
 
-private struct AvatarEditorRoute: Identifiable {
+struct AvatarEditorRoute: Identifiable {
     let id = UUID()
     let revision: Int
     let initialAvatar: Data?
@@ -142,7 +142,7 @@ struct ProfileView: View {
     }
 }
 
-private struct AccountAvatarSheetSizing: ViewModifier {
+struct AccountAvatarSheetSizing: ViewModifier {
     let isCrop: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -341,7 +341,7 @@ private struct AccountNameSheetSizing: ViewModifier {
 }
 
 @MainActor
-private struct AccountAvatarEditor: View {
+struct AccountAvatarEditor: View {
     @ObservedObject var state: AppState
     let route: AvatarEditorRoute
     private let onApply: ((Data?, Data?, AvatarCropRect?) -> Void)?
