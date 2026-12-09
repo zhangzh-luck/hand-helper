@@ -32,6 +32,47 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        settingsPage
+        .sheet(item: $avatarRoute) { route in
+            AccountAvatarEditor(state: state, route: route) { avatar, source, crop in
+                guard let draft = editDraft, (try? state.requireCurrentAccount(revision: editRevision)) != nil else { return }
+                editDraft = ProfileDraftState.updatingAvatar(avatar, source: source, crop: crop, in: draft)
+            }
+            .modifier(AccountAvatarSheetSizing(isCrop: false))
+        }
+        .alert("保存失败", isPresented: Binding(get: { editError != nil }, set: { if !$0 { editError = nil } })) {
+            Button("确定", role: .cancel) {}
+        } message: { Text(editError ?? "") }
+        .onChange(of: state.authenticationRevision) { _, revision in
+            if isEditing && revision != editRevision { endEditing() }
+        }
+        .onChange(of: state.selectedTab) { _, tab in
+            if tab != .settings && isEditing { endEditing() }
+            updateStaticBackdrop()
+        }
+        .onAppear { updateStaticBackdrop() }
+        .onChange(of: scenePhase) { _, _ in updateStaticBackdrop() }
+        .onChange(of: reduceMotion) { _, _ in updateStaticBackdrop() }
+        .onChange(of: state.currentProfile.avatarData) { _, _ in updateStaticBackdrop() }
+        .onChange(of: isEditing) { _, _ in updateStaticBackdrop() }
+        .onDisappear {
+            if avatarRoute == nil && isEditing { endEditing() }
+        }
+        .alert("退出当前账号？", isPresented: $showLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                guard !logoutRequested,
+                      (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
+                logoutRequested = true
+                Task { await state.logout() }
+            }
+        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
+        .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
+        .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
+        .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
+    }
+
+    private var settingsPage: some View {
         Group {
             if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
                 AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
@@ -85,43 +126,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .sheet(item: $avatarRoute) { route in
-            AccountAvatarEditor(state: state, route: route) { avatar, source, crop in
-                guard let draft = editDraft, (try? state.requireCurrentAccount(revision: editRevision)) != nil else { return }
-                editDraft = ProfileDraftState.updatingAvatar(avatar, source: source, crop: crop, in: draft)
-            }
-            .modifier(AccountAvatarSheetSizing(isCrop: false))
-        }
-        .alert("保存失败", isPresented: Binding(get: { editError != nil }, set: { if !$0 { editError = nil } })) {
-            Button("确定", role: .cancel) {}
-        } message: { Text(editError ?? "") }
-        .onChange(of: state.authenticationRevision) { _, revision in
-            if isEditing && revision != editRevision { endEditing() }
-        }
-        .onChange(of: state.selectedTab) { _, tab in
-            if tab != .settings && isEditing { endEditing() }
-            updateStaticBackdrop()
-        }
-        .onAppear { updateStaticBackdrop() }
-        .onChange(of: scenePhase) { _, _ in updateStaticBackdrop() }
-        .onChange(of: reduceMotion) { _, _ in updateStaticBackdrop() }
-        .onChange(of: state.currentProfile.avatarData) { _, _ in updateStaticBackdrop() }
-        .onChange(of: isEditing) { _, _ in updateStaticBackdrop() }
-        .onDisappear {
-            if avatarRoute == nil && isEditing { endEditing() }
-        }
-        .alert("退出当前账号？", isPresented: $showLogout) {
-            Button("取消", role: .cancel) {}
-            Button("退出登录", role: .destructive) {
-                guard !logoutRequested,
-                      (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
-                logoutRequested = true
-                Task { await state.logout() }
-            }
-        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
-        .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
-        .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
-        .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
     }
 
     private var rootNavigationItem: SettingsPageNavigationItem {
