@@ -49,6 +49,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     let editing: Bool
     let topInset: CGFloat
     let navigationBar: SettingsPageNavigationBar?
+    let isActive: Bool
     let content: AnyView
     let onCoverChanged: (Bool) -> Void
 
@@ -60,6 +61,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
         controller.update(profile: profile, authenticationRevision: authenticationRevision, editing: editing, topInset: topInset, content: content,
                           onCoverChanged: onCoverChanged)
         navigationBar?.associateScrollView(controller.navigationScrollView)
+        controller.updateNavigationBackdrop(navigationBar, active: isActive)
     }
 }
 
@@ -90,6 +92,18 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private var measuredContentHeight: CGFloat = 0
     private var onCoverChanged: ((Bool) -> Void)?
     private var isOverPhoto = false
+    private weak var navigationBar: SettingsPageNavigationBar?
+    private var navigationBackdropActive = false
+
+    func updateNavigationBackdrop(_ bar: SettingsPageNavigationBar?, active: Bool) {
+        navigationBar = bar
+        navigationBackdropActive = active
+        refreshNavigationBackdrop()
+    }
+    private func refreshNavigationBackdrop() {
+        navigationBar?.updateRootBackdrop(progress: motion.progress, editing: isProfileEditing,
+                                          offset: scroll.contentOffset.y, active: navigationBackdropActive)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -115,6 +129,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         motion.onUpdate = { [weak self] progress in
             guard let self else { return }
             self.layoutContent(measure: false)
+            self.refreshNavigationBackdrop()
             let overPhoto = progress > 0.5
             if self.isOverPhoto != overPhoto {
                 self.isOverPhoto = overPhoto
@@ -275,6 +290,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        refreshNavigationBackdrop()
         guard !applyingOffset, !isProfileEditing,
               scroll.panGestureRecognizer.state == .changed else { return }
         // Both UIKit's callback and our pan target converge on one calculation

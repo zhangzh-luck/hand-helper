@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @Environment(\.settingsNavigator) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var avatarImageCache = SettingsAvatarImageCache()
     @StateObject private var editorAvatarCache = SettingsAvatarImageCache()
     @State private var showLogout = false
@@ -17,6 +18,7 @@ struct SettingsView: View {
     @State private var avatarRoute: AvatarEditorRoute?
     @State private var saving = false
     @State private var editError: String?
+    @State private var customEdgeAvailable = false
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var rootBarHeight: CGFloat = 60
     private var isEditing: Bool { editDraft != nil }
@@ -33,7 +35,8 @@ struct SettingsView: View {
         Group {
             if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
                 AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
-                                      authenticationRevision: state.authenticationRevision) { activeContent }
+                                      authenticationRevision: state.authenticationRevision,
+                                      isActive: state.selectedTab == .settings && scenePhase == .active) { activeContent }
             } else {
                 ScrollViewReader { proxy in
                 ScrollView {
@@ -44,7 +47,7 @@ struct SettingsView: View {
                     .frame(maxWidth: 600).frame(maxWidth: .infinity)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isEditing)
                 }
-                .modifier(AccountSoftScrollEdge())
+                .modifier(AccountSoftScrollEdge(customActive: customEdgeAvailable && state.selectedTab == .settings))
                 .onChange(of: isEditing) { _, editing in
                     if editing { withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo("settings-avatar-header", anchor: .top) } }
                 }
@@ -97,7 +100,13 @@ struct SettingsView: View {
         }
         .onChange(of: state.selectedTab) { _, tab in
             if tab != .settings && isEditing { endEditing() }
+            updateStaticBackdrop()
         }
+        .onAppear { updateStaticBackdrop() }
+        .onChange(of: scenePhase) { _, _ in updateStaticBackdrop() }
+        .onChange(of: reduceMotion) { _, _ in updateStaticBackdrop() }
+        .onChange(of: state.currentProfile.avatarData) { _, _ in updateStaticBackdrop() }
+        .onChange(of: isEditing) { _, _ in updateStaticBackdrop() }
         .onDisappear {
             if avatarRoute == nil && isEditing { endEditing() }
         }
@@ -123,6 +132,16 @@ struct SettingsView: View {
         }
         let edit = SettingsPageNavigationItem.Action(title: "编辑", systemImage: "") { beginEditing() }
         return SettingsPageNavigationItem(title: "", trailing: [edit])
+    }
+
+    private func updateStaticBackdrop() {
+        guard let navigator, navigator.usesCustomNavigation else { return }
+        if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil { return }
+        navigator.rootBar.onRootBlurAvailabilityChanged = { available in
+            DispatchQueue.main.async { customEdgeAvailable = available }
+        }
+        navigator.rootBar.updateRootBackdrop(progress: 0, editing: isEditing, offset: 0,
+                                             active: state.selectedTab == .settings && scenePhase == .active)
     }
 
     private var staticHeader: some View {

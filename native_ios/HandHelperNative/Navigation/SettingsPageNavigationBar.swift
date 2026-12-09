@@ -41,6 +41,15 @@ final class SettingsNavigationBackground: UIView {
     /// Can be disabled globally if private Core Animation interfaces change.
     static var privateBlurEnabled = true
     var color: UIColor = .clear { didSet { updateColors(); setNeedsLayout() } }
+    /// Nil retains the existing navigation-bar policy based on background alpha.
+    var blurEnabled: Bool? { didSet { setNeedsLayout() } }
+    var fadeLength: CGFloat = SettingsNavigationBackground.maximumFade { didSet { setNeedsLayout() } }
+    var onBlurAvailabilityChanged: ((Bool) -> Void)?
+    var active = true { didSet { if active != oldValue { setNeedsLayout() } } }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -61,16 +70,20 @@ final class SettingsNavigationBackground: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.frame = bounds
-        let start = max(0, 1 - min(Self.maximumFade, bounds.height) / max(bounds.height, 1))
+        let fade = max(0, min(fadeLength, bounds.height))
+        let start = max(0, 1 - fade / max(bounds.height, 1))
         gradient.locations = [0, NSNumber(value: Double(start)), 1]
         CATransaction.commit()
         let resolved = color.resolvedColor(with: traitCollection)
-        let shouldBlur = Self.privateBlurEnabled && !UIAccessibility.isReduceTransparencyEnabled && resolved.cgColor.alpha > 0.001
+        let shouldBlur = active && window != nil && Self.privateBlurEnabled && !UIAccessibility.isReduceTransparencyEnabled && (blurEnabled ?? (resolved.cgColor.alpha > 0.001))
         edgeEffect.frame = bounds
         edgeEffect.update(content: resolved, blur: shouldBlur, blurRadius: 1, alpha: 1,
-                          rect: bounds, edge: .top, edgeSize: min(Self.maximumFade, bounds.height), transition: .immediate)
+                          rect: bounds, edge: .top, edgeSize: fade, transition: .immediate)
         let useEdge = shouldBlur && edgeEffect.hasAvailableBlur
-        usingPrivateBlur = useEdge
+        if usingPrivateBlur != useEdge {
+            usingPrivateBlur = useEdge
+            onBlurAvailabilityChanged?(useEdge)
+        }
         edgeEffect.isHidden = !useEdge
         gradient.isHidden = useEdge
     }
@@ -93,12 +106,18 @@ final class SettingsPageNavigationBar: UIView {
     private var edgeInteraction: UIInteraction?
     private weak var associatedScrollView: UIScrollView?
     private var desiredBackgroundColor: UIColor
+    private var rootManaged = false
+    var onRootBlurAvailabilityChanged: ((Bool) -> Void)?
 
     init(item: SettingsPageNavigationItem) {
         contentController = UIHostingController(rootView: SettingsPageBarContent(item: item))
         desiredBackgroundColor = item.backgroundColor
         super.init(frame: .zero)
         backgroundColor = .clear
+        backdrop.onBlurAvailabilityChanged = { [weak self] available in
+            if #available(iOS 26.0, *) { self?.associatedScrollView?.topEdgeEffect.isHidden = available }
+            self?.onRootBlurAvailabilityChanged?(available)
+        }
         backdrop.color = item.backgroundColor
         addSubview(backdrop)
         contentController.view.backgroundColor = .clear
@@ -135,8 +154,20 @@ final class SettingsPageNavigationBar: UIView {
 
     func update(item: SettingsPageNavigationItem) {
         contentController.rootView = SettingsPageBarContent(item: item)
-        desiredBackgroundColor = item.backgroundColor
-        if !isLoaned { backdrop.color = item.backgroundColor }
+        if !rootManaged {
+            desiredBackgroundColor = item.backgroundColor
+            if !isLoaned { backdrop.color = item.backgroundColor }
+        }
+    }
+
+    /// Root settings uses the existing bar background, shared with navigation transitions.
+    func updateRootBackdrop(progress: CGFloat, editing: Bool, offset: CGFloat, active: Bool) {
+        rootManaged = true
+        let amount = editing ? min(1, max(0, offset / 20)) : 1 - min(1, max(0, progress))
+        backdrop.active = active
+        desiredBackgroundColor = UIColor.systemGroupedBackground.withAlphaComponent(0.85 * amount)
+        if !isLoaned { backdrop.color = desiredBackgroundColor }
+        if #available(iOS 26.0, *) { associatedScrollView?.topEdgeEffect.isHidden = backdrop.usingPrivateBlur }
     }
 
     /// The owner supplies its actual UIKit scroll view; SwiftUI internals are never searched.
@@ -148,7 +179,7 @@ final class SettingsPageNavigationBar: UIView {
             let interaction = UIScrollEdgeElementContainerInteraction()
             interaction.scrollView = scrollView
             interaction.edge = .top
-            scrollView.topEdgeEffect.style = .soft
+            scrollView.topEdgeEffect.isHidden = backdrop.usingPrivateBlur
             addInteraction(interaction)
             edgeInteraction = interaction
         }
@@ -200,11 +231,15 @@ struct SettingsPageBarContent: View {
                 if action.prominent {
                     Button(action: action.perform) { actionLabel(action) }
                         .buttonStyle(.glassProminent).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
+                        .controlSize(.regular).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        .background { expandedHitTarget(action) }
                         .tint(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 166/255, green: 154/255, blue: 242/255, alpha: 1) : UIColor(red: 112/255, green: 101/255, blue: 196/255, alpha: 1) }))
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 } else {
                     Button(action: action.perform) { actionLabel(action) }
                         .buttonStyle(.glass).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
+                        .controlSize(.regular).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        .background { expandedHitTarget(action) }
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 }
             } else {
@@ -214,12 +249,18 @@ struct SettingsPageBarContent: View {
         }
     }
 
+    private func expandedHitTarget(_ action: SettingsPageNavigationItem.Action) -> some View {
+        Button(action: action.perform) {
+            Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!action.enabled).accessibilityHidden(true)
+    }
+
     @ViewBuilder private func actionLabel(_ action: SettingsPageNavigationItem.Action) -> some View {
         if action.systemImage.isEmpty {
-            Text(action.title).padding(.horizontal, 12).frame(minWidth: buttonHeight, minHeight: buttonHeight)
+            Text(action.title)
         } else {
             Image(systemName: action.systemImage).font(.system(size: 19, weight: .semibold))
-                .frame(width: buttonHeight, height: buttonHeight)
         }
     }
 }

@@ -26,9 +26,11 @@ enum AccountAvatarSnap {
 }
 
 struct AccountSoftScrollEdge: ViewModifier {
+    var customActive = false
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(customActive, for: .top)
         } else {
             content
         }
@@ -48,6 +50,7 @@ struct AccountPullAvatarPage: View {
     private let settingsContent: AnyView?
     private let isEditing: Bool
     private let authenticationRevision: Int
+    private let isActive: Bool
 
     @State private var progress: CGFloat = 0
     @State private var startProgress: CGFloat = 0
@@ -76,10 +79,11 @@ struct AccountPullAvatarPage: View {
         self.settingsContent = nil
         self.isEditing = false
         self.authenticationRevision = 0
+        self.isActive = true
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
-    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, authenticationRevision: Int = 0, @ViewBuilder content: () -> Content) {
+    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, authenticationRevision: Int = 0, isActive: Bool = true, @ViewBuilder content: () -> Content) {
         self.profile = profile
         self.profileError = nil
         self.logoutDisabled = false
@@ -89,6 +93,7 @@ struct AccountPullAvatarPage: View {
         self.settingsContent = AnyView(content())
         self.isEditing = isEditing
         self.authenticationRevision = authenticationRevision
+        self.isActive = isActive
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
@@ -98,6 +103,7 @@ struct AccountPullAvatarPage: View {
                 AccountNativeScroll(profile: profile, authenticationRevision: authenticationRevision, editing: isEditing,
                                     topInset: max(0, viewport.frame(in: .global).minY),
                                     navigationBar: settingsNavigator?.usesCustomNavigation == true ? settingsNavigator?.rootBar : nil,
+                                    isActive: isActive,
                                     content: settingsContent) { nativePhotoIsExpanded = $0 }
             }
             .toolbarColorScheme(nativePhotoIsExpanded ? .dark : nil, for: .navigationBar)

@@ -27,9 +27,11 @@ enum GradeCardLayout {
 }
 
 private struct AnalysisTopScrollEdge: ViewModifier {
+    var customActive = false
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(customActive, for: .top)
         } else {
             content
         }
@@ -51,6 +53,7 @@ struct AnalysisView: View {
     @State private var viewportSize: CGSize = .zero
     @Namespace private var gradeZoomNamespace
     @State private var presentedGrade: GradeDetailRoute?
+    @State private var customTopEdgeAvailable = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -146,7 +149,14 @@ struct AnalysisView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 32)
                 }
-                .modifier(AnalysisTopScrollEdge())
+                .modifier(AnalysisTopScrollEdge(customActive: customTopEdgeAvailable && state.selectedTab == .analysis))
+                .overlay(alignment: .top) {
+                    SharedTopEdgeEffect(active: state.selectedTab == .analysis && presentedGrade == nil && !historyOpen && scenePhase == .active,
+                                        color: UIColor.systemGroupedBackground.withAlphaComponent(0.85)) { available in
+                        customTopEdgeAvailable = available
+                    }
+                    .frame(height: 0).allowsHitTesting(false).accessibilityHidden(true)
+                }
             }
             .onGeometryChange(for: CGSize.self) { proxy in
                 UIDevice.current.userInterfaceIdiom == .pad ? proxy.size : .zero

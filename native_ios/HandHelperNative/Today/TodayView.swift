@@ -447,6 +447,12 @@ struct TodayView: View {
                 .scrollIndicators(.hidden)
                 .padding(.horizontal, -scheduleButtonOverflow)
 
+                SharedTopEdgeEffect(active: state.selectedTab == .today && scenePhase == .active && !ledgerOpen,
+                                    color: UIColor.systemGroupedBackground.withAlphaComponent(0.85),
+                                    belowAnchor: 26)
+                    .frame(height: 0).padding(.horizontal, -18)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+
                 hero
                     // A card-sized hit target prevents taps passing through transparent
                     // material while leaving the rest of the scroll viewport unobstructed.
