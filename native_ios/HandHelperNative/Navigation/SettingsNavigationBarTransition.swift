@@ -7,6 +7,7 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
         let owner: SettingsPageNavigationBar
         let content: UIView
         let page: UIViewController
+        let originalParent: UIViewController
         let clip: UIView
         let background: UIColor
     }
@@ -14,15 +15,19 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
     private var overlay: UIView?
     private let backdrop = UIView()
     private weak var container: UIView?
+    weak var hostController: UIViewController?
+    private var transitionController: UIViewController?
 
     func navigationTransitionWillBegin(in container: UIView, from: UIViewController,
                                        to: UIViewController, isPush: Bool) {
-        guard overlay == nil,
+        guard overlay == nil, let hostController,
               let source = from as? SettingsPageNavigationBarProviding,
               let destination = to as? SettingsPageNavigationBarProviding else { return }
         guard let fromBar = source.transitionNavigationBar,
               let toBar = destination.transitionNavigationBar else { return }
-        guard fromBar !== toBar else { return }
+        guard fromBar !== toBar,
+              let fromParent = fromBar.contentController.parent,
+              let toParent = toBar.contentController.parent else { return }
         from.view.layoutIfNeeded()
         to.view.layoutIfNeeded()
         guard let first = fromBar.takeContent() else { return }
@@ -30,26 +35,38 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
             fromBar.returnContent(first)
             return
         }
-        let layer = UIView(frame: container.bounds)
+        let transitionController = UIViewController()
+        hostController.addChild(transitionController)
+        let layer = transitionController.view!
+        layer.frame = container.bounds
         layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         layer.backgroundColor = .clear
         layer.isUserInteractionEnabled = false
         backdrop.isUserInteractionEnabled = false
         layer.addSubview(backdrop)
-        let lower = isPush ? (fromBar, first, from) : (toBar, second, to)
-        let upper = isPush ? (toBar, second, to) : (fromBar, first, from)
-        for (bar, content, page) in [lower, upper] {
+        let lower = isPush ? (fromBar, first, from, fromParent) : (toBar, second, to, toParent)
+        let upper = isPush ? (toBar, second, to, toParent) : (fromBar, first, from, fromParent)
+        for (bar, content, page, originalParent) in [lower, upper] {
             let clip = UIView()
             clip.clipsToBounds = true
             layer.addSubview(clip)
+            let controller = bar.contentController
+            controller.willMove(toParent: nil)
+            content.removeFromSuperview()
+            controller.removeFromParent()
+            transitionController.addChild(controller)
             clip.addSubview(content)
+            controller.didMove(toParent: transitionController)
             let background = bar.backgroundColor ?? .clear
             bar.backgroundColor = .clear
-            loans.append(Loan(owner: bar, content: content, page: page, clip: clip, background: background))
+            loans.append(Loan(owner: bar, content: content, page: page, originalParent: originalParent,
+                              clip: clip, background: background))
         }
         self.container = container
         self.overlay = layer
+        self.transitionController = transitionController
         container.addSubview(layer)
+        transitionController.didMove(toParent: hostController)
     }
 
     func navigationTransitionDidUpdate(progress: CGFloat, isPush: Bool) {
@@ -80,10 +97,19 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
 
     func navigationTransitionDidEnd(completed: Bool) {
         for loan in loans {
+            let controller = loan.owner.contentController
+            controller.willMove(toParent: nil)
+            loan.content.removeFromSuperview()
+            controller.removeFromParent()
+            loan.originalParent.addChild(controller)
             loan.owner.returnContent(loan.content)
+            controller.didMove(toParent: loan.originalParent)
         }
         loans.removeAll()
+        transitionController?.willMove(toParent: nil)
         overlay?.removeFromSuperview()
+        transitionController?.removeFromParent()
+        transitionController = nil
         overlay = nil
         container = nil
     }

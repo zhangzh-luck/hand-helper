@@ -71,6 +71,7 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
+        navigationBarTransition.hostController = self
         install(entries[0].controller)
         rootController.didMove(toParent: self)
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))

@@ -233,6 +233,36 @@ final class FoundationTests: XCTestCase {
     }
 
     @MainActor
+    func testWindowBackedSettingsNavigatorPushReturnsRootBar() async throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
+        state.selectedTab = .settings
+        let tabs = NativeTabController(state: state, deviceIdiom: .phone)
+        let navigator = try XCTUnwrap((tabs.viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?.navigator)
+        let outer = SettingsNavigationContainer(rootController: tabs)
+        tabs.configureOuterSettingsNavigation(outer)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = outer
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for _ in 0..<100 where navigator.rootBar.contentController.parent == nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let originalParent = try XCTUnwrap(navigator.rootBar.contentController.parent)
+        XCTAssertNotNil(outer.view.window)
+        navigator.push(title: "个性化") { PersonalizationView(state: state) }
+        XCTAssertNotNil(outer.transitionState.transition)
+        XCTAssertTrue(navigator.rootBar.isLoaned)
+        for _ in 0..<150 where outer.transitionState.transition != nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNil(outer.transitionState.transition)
+        XCTAssertEqual(outer.viewControllers.count, 2)
+        XCTAssertFalse(navigator.rootBar.isLoaned)
+        XCTAssertTrue(navigator.rootBar.contentController.parent === originalParent)
+    }
+
+    @MainActor
     func testIPadSidebarKeepsExistingControllersAndSelection() throws {
         let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
         state.selectedTab = .timetable

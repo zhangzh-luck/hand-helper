@@ -78,15 +78,15 @@ final class SettingsPageNavigationBar: UIView {
     func takeContent() -> UIView? {
         guard !isLoaned, contentController.view.superview === self else { return nil }
         isLoaned = true
-        let content = contentController.view!
-        content.removeFromSuperview()
-        return content
+        return contentController.view
     }
 
     func returnContent(_ content: UIView) {
         guard isLoaned, content === contentController.view else { return }
-        content.removeFromSuperview()
-        addSubview(content)
+        if content.superview !== self {
+            content.removeFromSuperview()
+            addSubview(content)
+        }
         content.frame = bounds
         isLoaned = false
         backgroundColor = desiredBackgroundColor

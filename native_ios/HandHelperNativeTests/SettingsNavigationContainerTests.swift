@@ -126,6 +126,45 @@ final class SettingsNavigationContainerTests: XCTestCase {
         XCTAssertTrue(container.viewControllers.first === root)
         XCTAssertNil(container.transitionState.transition)
     }
+
+    func testVisibleWindowPushAndInteractivePopRestoreHostingParents() async {
+        let root = SettingsNavigationPage(item: SettingsPageNavigationItem(title: "Root")) { Text("Root") }
+        let page = SettingsNavigationPage(item: SettingsPageNavigationItem(title: "Child")) { Text("Child") }
+        let container = SettingsNavigationContainer(rootController: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        container.view.layoutIfNeeded()
+        XCTAssertNotNil(container.view.window)
+        let observer = RecordingParticipant()
+        container.transitionParticipant = observer
+        let pushed = expectation(description: "visible animated push completed")
+        observer.onEnd = { _ in pushed.fulfill() }
+        XCTAssertTrue(container.push(page, animated: true))
+        XCTAssertNotNil(container.transitionState.transition, "The window-backed animation must be active")
+        XCTAssertTrue(root.settingsPageNavigationBar.isLoaned)
+        XCTAssertTrue(page.settingsPageNavigationBar.isLoaned)
+        XCTAssertFalse(root.settingsPageNavigationBar.contentController.parent === root)
+        XCTAssertFalse(page.settingsPageNavigationBar.contentController.parent === page)
+        await fulfillment(of: [pushed], timeout: 3)
+        XCTAssertTrue(root.settingsPageNavigationBar.contentController.parent === root)
+        XCTAssertTrue(page.settingsPageNavigationBar.contentController.parent === page)
+        observer.onEnd = nil
+        XCTAssertTrue(container.beginInteractivePop())
+        container.updateInteractivePop(translation: 80)
+        container.endInteractivePop(velocity: 0, cancelled: true, animated: false)
+        XCTAssertTrue(container.viewControllers.last === page)
+        XCTAssertTrue(root.settingsPageNavigationBar.contentController.parent === root)
+        XCTAssertTrue(page.settingsPageNavigationBar.contentController.parent === page)
+        let popped = expectation(description: "visible animated pop completed")
+        observer.onEnd = { _ in popped.fulfill() }
+        XCTAssertTrue(container.pop(animated: true))
+        await fulfillment(of: [popped], timeout: 3)
+        XCTAssertTrue(container.viewControllers.last === root)
+        XCTAssertTrue(root.settingsPageNavigationBar.contentController.parent === root)
+        XCTAssertTrue(page.settingsPageNavigationBar.contentController.parent === page)
+    }
 }
 
 private final class AppearanceController: UIViewController {
@@ -140,8 +179,9 @@ private final class AppearanceController: UIViewController {
 private final class RecordingParticipant: SettingsNavigationTransitionParticipant {
     var progress: [CGFloat] = []
     var results: [Bool] = []
+    var onEnd: ((Bool) -> Void)?
     func navigationTransitionWillBegin(in container: UIView, from: UIViewController,
                                        to: UIViewController, isPush: Bool) {}
     func navigationTransitionDidUpdate(progress: CGFloat, isPush: Bool) { self.progress.append(progress) }
-    func navigationTransitionDidEnd(completed: Bool) { results.append(completed) }
+    func navigationTransitionDidEnd(completed: Bool) { results.append(completed); onEnd?(completed) }
 }
