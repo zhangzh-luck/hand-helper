@@ -244,8 +244,11 @@ final class FoundationTests: XCTestCase {
         window.rootViewController = outer
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        await Task.yield()
         state.selectedTab = .settings
         tabs.apply(state: state)
+        window.layoutIfNeeded()
         for _ in 0..<100 where navigator.rootBar.contentController.parent == nil {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
