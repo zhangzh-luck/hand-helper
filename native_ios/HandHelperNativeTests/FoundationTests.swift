@@ -240,11 +240,12 @@ final class FoundationTests: XCTestCase {
         let navigator = try XCTUnwrap((tabs.viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?.navigator)
         let outer = SettingsNavigationContainer(rootController: tabs)
         tabs.configureOuterSettingsNavigation(outer)
-        tabs.selectedIndex = AppTab.settings.rawValue
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = outer
         window.makeKeyAndVisible()
         defer { window.isHidden = true; window.rootViewController = nil }
+        state.selectedTab = .settings
+        tabs.apply(state: state)
         for _ in 0..<100 where navigator.rootBar.contentController.parent == nil {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
