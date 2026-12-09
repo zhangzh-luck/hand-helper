@@ -79,7 +79,9 @@ final class NativeRootNavigationController: UINavigationController, UINavigation
     }
 
     private func reconcileNavigationBar() {
-        setNavigationBarHidden(topViewController === viewControllers.first, animated: false)
+        let shouldHide = topViewController === viewControllers.first
+        guard isNavigationBarHidden != shouldHide else { return }
+        setNavigationBarHidden(shouldHide, animated: false)
     }
 }
 
