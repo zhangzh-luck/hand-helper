@@ -48,6 +48,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     let authenticationRevision: Int
     let editing: Bool
     let topInset: CGFloat
+    let navigationBar: SettingsPageNavigationBar?
     let content: AnyView
     let onCoverChanged: (Bool) -> Void
 
@@ -58,12 +59,14 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: AccountNativeScrollController, context: Context) {
         controller.update(profile: profile, authenticationRevision: authenticationRevision, editing: editing, topInset: topInset, content: content,
                           onCoverChanged: onCoverChanged)
+        navigationBar?.associateScrollView(controller.navigationScrollView)
     }
 }
 
 @available(iOS 18.0, *)
 final class AccountNativeScrollController: UIViewController, UIScrollViewDelegate {
     private let scroll = UIScrollView()
+    var navigationScrollView: UIScrollView { scroll }
     private let motion = AccountAvatarMotion()
     private let header = UIHostingController(rootView: AnyView(EmptyView()))
     private let content = UIHostingController(rootView: AnyView(EmptyView()))

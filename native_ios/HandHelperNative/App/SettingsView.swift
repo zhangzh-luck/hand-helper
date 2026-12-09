@@ -18,9 +18,7 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var editError: String?
     @Environment(\.colorScheme) private var colorScheme
-    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-    @ObservedObject private var navigationDiagnostics = NavigationTransitionDiagnostics.shared
-    #endif
+    @ScaledMetric(relativeTo: .body) private var rootBarHeight: CGFloat = 44
     private var isEditing: Bool { editDraft != nil }
     private var brand: Color {
         colorScheme == .dark ? Color(red: 166 / 255, green: 154 / 255, blue: 242 / 255)
@@ -56,8 +54,15 @@ struct SettingsView: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(navigator?.usesCustomNavigation == true ? .hidden : .visible, for: .navigationBar)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let navigator, navigator.usesCustomNavigation {
+                SettingsRootBarHost(bar: navigator.rootBar, item: rootNavigationItem)
+                    .frame(height: rootBarHeight)
+            }
+        }
         .toolbar {
-            if isEditing {
+            if navigator?.usesCustomNavigation != true && isEditing {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { endEditing() } label: { Image(systemName: "xmark") }.accessibilityLabel("取消")
                 }
@@ -71,7 +76,7 @@ struct SettingsView: View {
                             .foregroundStyle(brand).disabled(!canSave).accessibilityLabel("确认")
                     }
                 }
-            } else {
+            } else if navigator?.usesCustomNavigation != true {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("编辑") { beginEditing() }
                 }
@@ -108,6 +113,16 @@ struct SettingsView: View {
         .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
         .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
         .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
+    }
+
+    private var rootNavigationItem: SettingsPageNavigationItem {
+        if isEditing {
+            let cancel = SettingsPageNavigationItem.Action(title: "取消", systemImage: "xmark") { endEditing() }
+            let confirm = SettingsPageNavigationItem.Action(title: "确认", systemImage: "checkmark", enabled: canSave, prominent: true) { saveProfile() }
+            return SettingsPageNavigationItem(title: "", leading: [cancel], trailing: [confirm])
+        }
+        let edit = SettingsPageNavigationItem.Action(title: "编辑", systemImage: "") { beginEditing() }
+        return SettingsPageNavigationItem(title: "", trailing: [edit])
     }
 
     private var staticHeader: some View {
@@ -230,49 +245,12 @@ struct SettingsView: View {
                 }
                 settingsDivider
                 SettingsNavigationButton {
-                    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-                    if UIDevice.current.userInterfaceIdiom == .phone {
-                        let selection = navigationDiagnostics.scenario
-                        if selection == .c {
-                            navigator?.push(title: "关于航的助手") { AboutHandHelperView() }
-                        } else {
-                            navigator?.pushAbout(title: "关于航的助手") {
-                                AboutHandHelperView(useSwiftUITitle: selection != .b)
-                            }
-                        }
-                    } else {
-                        navigator?.pushAbout(title: "关于航的助手") { AboutHandHelperView() }
-                    }
-                    #else
-                    navigator?.pushAbout(title: "关于航的助手") { AboutHandHelperView() }
-                    #endif
+                    navigator?.push(title: "关于航的助手") { AboutHandHelperView() }
                 } label: {
                     SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
                 }
                 .padding(.horizontal, 16)
                 .modifier(SettingsRowFrameProbe(name: "关于航的助手"))
-                #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    settingsDivider
-                    Menu {
-                        ForEach(NavigationDiagnosticScenario.allCases, id: \.self) { scenario in
-                            Button {
-                                navigationDiagnostics.scenario = scenario
-                            } label: {
-                                if navigationDiagnostics.scenario == scenario { Label(scenario.rawValue, systemImage: "checkmark") }
-                                else { Text(scenario.rawValue) }
-                            }
-                        }
-                        Divider()
-                        Button("复制诊断日志") { navigationDiagnostics.copy() }
-                        Button("清除诊断日志", role: .destructive) { navigationDiagnostics.clear() }
-                    } label: {
-                        Text("导航诊断：\(navigationDiagnostics.scenario.rawValue)")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .padding(.horizontal, 16)
-                    }
-                }
-                #endif
             }
             Button(role: .destructive) {
                 guard (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
@@ -344,9 +322,6 @@ final class SettingsAvatarImageCache: ObservableObject {
 }
 
 private struct AboutHandHelperView: View {
-    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-    var useSwiftUITitle = true
-    #endif
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
     }
@@ -354,16 +329,8 @@ private struct AboutHandHelperView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
     }
 
-    @ViewBuilder var body: some View {
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        if useSwiftUITitle {
-            content.navigationTitle("关于航的助手").navigationBarTitleDisplayMode(.inline)
-        } else {
-            content
-        }
-        #else
+    var body: some View {
         content.navigationTitle("关于航的助手").navigationBarTitleDisplayMode(.inline)
-        #endif
     }
 
     private var content: some View {

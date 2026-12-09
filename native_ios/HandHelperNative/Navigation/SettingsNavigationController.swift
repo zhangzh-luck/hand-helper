@@ -17,97 +17,31 @@ extension EnvironmentValues {
 @MainActor
 final class SettingsNavigator: ObservableObject {
     fileprivate weak var navigationController: SettingsNavigationController?
-    weak var outerNavigationController: NativeRootNavigationController?
-
-    /// Only the About page participates in this isolated iPhone experiment.
-    func pushAbout<Content: View>(title: String, @ViewBuilder content: () -> Content) {
-        guard UIDevice.current.userInterfaceIdiom == .phone,
-              let outerNavigationController else {
-            push(title: title, content: content)
-            return
-        }
-        let host = UIHostingController(rootView: AnyView(content().environment(\.settingsNavigator, self)))
-        host.title = title
-        host.navigationItem.largeTitleDisplayMode = .never
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.start(navigation: outerNavigationController, destination: host)
-        #endif
-        outerNavigationController.pushExperimentalDestination(host)
-    }
+    weak var outerContainer: SettingsNavigationContainer?
+    let rootBar = SettingsPageNavigationBar(item: SettingsPageNavigationItem(title: ""))
+    var usesCustomNavigation: Bool { UIDevice.current.userInterfaceIdiom == .phone && outerContainer != nil }
 
     func push<Content: View>(title: String, allowsProfileEditorSwipe: Bool = false,
                              @ViewBuilder content: () -> Content) {
-        guard let navigationController else { return }
         let root = AnyView(content().environment(\.settingsNavigator, self))
+        if usesCustomNavigation, let outerContainer {
+            let back = SettingsPageNavigationItem.Action(title: "返回", systemImage: "chevron.left") { [weak self] in self?.pop() }
+            let page = SettingsNavigationPage(item: SettingsPageNavigationItem(title: title, leading: [back])) { root }
+            _ = outerContainer.push(page)
+            return
+        }
+        guard let navigationController else { return }
         let host: UIHostingController<AnyView> = allowsProfileEditorSwipe
             ? ProfileEditorHostingController(rootView: root) : UIHostingController(rootView: root)
         host.title = title
         host.navigationItem.largeTitleDisplayMode = .never
         host.hidesBottomBarWhenPushed = true
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        if title == "关于航的助手", NavigationTransitionDiagnostics.shared.scenario == .c {
-            NavigationTransitionDiagnostics.shared.start(navigation: navigationController, destination: host)
-        }
-        #endif
         navigationController.pushViewController(host, animated: true)
     }
 
     func pop() {
-        navigationController?.popViewController(animated: true)
-    }
-}
-
-/// The tab controller remains the root item; UIKit owns the push and pop.
-@MainActor
-final class NativeRootNavigationController: UINavigationController, UINavigationControllerDelegate {
-    override init(rootViewController: UIViewController) {
-        super.init(rootViewController: rootViewController)
-        delegate = self
-        setNavigationBarHidden(true, animated: false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("Use init(rootViewController:)") }
-
-    func pushExperimentalDestination(_ controller: UIViewController) {
-        guard viewControllers.count == 1, transitionCoordinator == nil else { return }
-        pushViewController(controller, animated: true)
-    }
-
-    func navigationController(_ navigationController: UINavigationController,
-                              willShow viewController: UIViewController, animated: Bool) {
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.event("willShow-before", navigation: navigationController, shown: viewController)
-        #endif
-        setNavigationBarHidden(viewController === viewControllers.first, animated: animated)
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.event("willShow-after", navigation: navigationController, shown: viewController)
-        #endif
-        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
-            #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion-before", navigation: self, cancelled: context.isCancelled) }
-            #endif
-            self?.reconcileNavigationBar()
-            #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion-after", navigation: self, cancelled: context.isCancelled) }
-            #endif
-        }
-    }
-
-    func navigationController(_ navigationController: UINavigationController,
-                              didShow viewController: UIViewController, animated: Bool) {
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.event("didShow-before", navigation: navigationController, shown: viewController)
-        #endif
-        reconcileNavigationBar()
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.event("didShow", navigation: navigationController, shown: viewController)
-        #endif
-    }
-
-    private func reconcileNavigationBar() {
-        let shouldHide = topViewController === viewControllers.first
-        guard isNavigationBarHidden != shouldHide else { return }
-        setNavigationBarHidden(shouldHide, animated: false)
+        if usesCustomNavigation { _ = outerContainer?.pop() }
+        else { navigationController?.popViewController(animated: true) }
     }
 }
 
@@ -142,22 +76,10 @@ final class SettingsNavigationController: UINavigationController, UINavigationCo
         viewControllers.count > 1
     }
 
-    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-    func navigationController(_ navigationController: UINavigationController,
-                              willShow viewController: UIViewController, animated: Bool) {
-        NavigationTransitionDiagnostics.shared.event("willShow", navigation: navigationController, shown: viewController)
-        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
-            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion", navigation: self, cancelled: context.isCancelled) }
-        }
-    }
-    #endif
 
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController,
                               animated: Bool) {
-        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
-        NavigationTransitionDiagnostics.shared.event("didShow", navigation: navigationController, shown: viewController)
-        #endif
         if viewController is ProfileEditorHostingController {
             if !ownsProfilePopGesture {
                 previousPopGestureDelegate = interactivePopGestureRecognizer?.delegate

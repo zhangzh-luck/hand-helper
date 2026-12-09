@@ -198,24 +198,38 @@ final class FoundationTests: XCTestCase {
     }
 
     @MainActor
-    func testOuterNavigationKeepsTabRootAndReconcilesNavigationBar() throws {
+    func testOuterNavigationKeepsTabRootAndControllers() throws {
         let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
         let tabs = NativeTabController(state: state, deviceIdiom: .phone)
         let children = try XCTUnwrap(tabs.viewControllers)
-        let outer = NativeRootNavigationController(rootViewController: tabs)
+        let outer = SettingsNavigationContainer(rootController: tabs)
         tabs.configureOuterSettingsNavigation(outer)
         XCTAssertTrue(outer.viewControllers.first === tabs)
-        XCTAssertTrue(outer.isNavigationBarHidden)
-
         let detail = UIViewController()
-        outer.setViewControllers([tabs, detail], animated: false)
-        outer.navigationController(outer, didShow: detail, animated: false)
-        XCTAssertFalse(outer.isNavigationBarHidden)
-        outer.setViewControllers([tabs], animated: false)
-        outer.navigationController(outer, didShow: tabs, animated: false)
-        XCTAssertTrue(outer.isNavigationBarHidden)
+        XCTAssertTrue(outer.push(detail, animated: false))
+        XCTAssertTrue(outer.pop(animated: false))
         let remaining = try XCTUnwrap(tabs.viewControllers)
         XCTAssertTrue(zip(children, remaining).allSatisfy { $0.0 === $0.1 })
+    }
+
+    @MainActor
+    func testSettingsNavigatorPushesMultiplePagesInOuterContainer() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
+        let tabs = NativeTabController(state: state, deviceIdiom: .phone)
+        tabs.selectedIndex = AppTab.settings.rawValue
+        let navigation = try XCTUnwrap(tabs.viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)
+        let outer = SettingsNavigationContainer(rootController: tabs)
+        tabs.configureOuterSettingsNavigation(outer)
+        XCTAssertTrue(tabs.transitionNavigationBar === navigation.navigator.rootBar)
+        navigation.navigator.push(title: "一级") { Text("一级") }
+        navigation.navigator.push(title: "二级") { Text("二级") }
+        XCTAssertEqual(outer.viewControllers.count, 3)
+        XCTAssertEqual(navigation.viewControllers.count, 1)
+        navigation.navigator.pop()
+        XCTAssertEqual(outer.viewControllers.count, 2)
+        navigation.navigator.pop()
+        XCTAssertTrue(outer.viewControllers.last === tabs)
     }
 
     @MainActor

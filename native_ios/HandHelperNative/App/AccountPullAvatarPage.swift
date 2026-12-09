@@ -38,6 +38,7 @@ struct AccountSoftScrollEdge: ViewModifier {
 /// Owns the scroll-driven state so changes during a drag stay within this page.
 @available(iOS 18.0, *)
 struct AccountPullAvatarPage: View {
+    @Environment(\.settingsNavigator) private var settingsNavigator
     let profile: LocalProfile
     let profileError: String?
     let logoutDisabled: Bool
@@ -96,6 +97,7 @@ struct AccountPullAvatarPage: View {
             GeometryReader { viewport in
                 AccountNativeScroll(profile: profile, authenticationRevision: authenticationRevision, editing: isEditing,
                                     topInset: max(0, viewport.frame(in: .global).minY),
+                                    navigationBar: settingsNavigator?.usesCustomNavigation == true ? settingsNavigator?.rootBar : nil,
                                     content: settingsContent) { nativePhotoIsExpanded = $0 }
             }
             .toolbarColorScheme(nativePhotoIsExpanded ? .dark : nil, for: .navigationBar)

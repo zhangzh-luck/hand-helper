@@ -345,7 +345,7 @@ private struct NativeTabContainer: UIViewControllerRepresentable {
     let scheduleEditor: ScheduleEditorCoordinator
     let manualCourseEditor: ManualCourseEditorCoordinator
 
-    func makeUIViewController(context: Context) -> NativeRootNavigationController {
+    func makeUIViewController(context: Context) -> SettingsNavigationContainer {
         let controller = NativeTabController(state: state, onAvatarPreview: onAvatarPreview,
                                              avatarPreviewCoordinator: avatarPreviewCoordinator,
                                              timetableDetail: timetableDetail, gradeDetail: gradeDetail,
@@ -356,19 +356,21 @@ private struct NativeTabContainer: UIViewControllerRepresentable {
             guard let state else { return }
             state.selectedTab = tab
         }
-        let navigation = NativeRootNavigationController(rootViewController: controller)
+        let navigation = SettingsNavigationContainer(rootController: controller)
         controller.configureOuterSettingsNavigation(navigation)
+        navigation.synchronizeAuthentication(revision: state.authenticationRevision)
         return navigation
     }
 
-    func updateUIViewController(_ controller: NativeRootNavigationController, context: Context) {
-        guard let tabController = controller.viewControllers.first as? NativeTabController else { return }
+    func updateUIViewController(_ controller: SettingsNavigationContainer, context: Context) {
+        controller.synchronizeAuthentication(revision: state.authenticationRevision)
+        guard let tabController = controller.rootController as? NativeTabController else { return }
         tabController.apply(state: state,
                          suppressKeyboardTabBarUpdates: manualCourseEditor.isPresenting)
     }
 }
 
-final class NativeTabController: UITabBarController, UITabBarControllerDelegate {
+final class NativeTabController: UITabBarController, UITabBarControllerDelegate, SettingsPageNavigationBarProviding {
     private weak var appState: AppState?
     private var keyboardCoversBottom = false
     // A centered course editor owns keyboard avoidance inside its own card. Letting
@@ -382,9 +384,16 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
     private var configuredHomeAvatarData: Data?
     private var hasConfiguredHomeAvatar = false
 
-    func configureOuterSettingsNavigation(_ navigation: NativeRootNavigationController) {
-        (viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?
-            .navigator.outerNavigationController = navigation
+    var transitionNavigationBar: SettingsPageNavigationBar? {
+        guard selectedIndex == AppTab.settings.rawValue,
+              UIDevice.current.userInterfaceIdiom == .phone else { return nil }
+        return (viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?.navigator.rootBar
+    }
+
+    func configureOuterSettingsNavigation(_ navigation: SettingsNavigationContainer) {
+        guard let navigator = (viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?.navigator else { return }
+        navigator.outerContainer = navigation
+        navigator.objectWillChange.send()
     }
 
     init(state: AppState, onAvatarPreview: @escaping @MainActor (TodayAvatarPreviewRoute) -> Void = { _ in },
