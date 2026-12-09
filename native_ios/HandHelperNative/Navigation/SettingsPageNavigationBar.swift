@@ -231,15 +231,13 @@ struct SettingsPageBarContent: View {
                 if action.prominent {
                     Button(action: action.perform) { actionLabel(action) }
                         .buttonStyle(.glassProminent).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
-                        .controlSize(.regular).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .background { expandedHitTarget(action) }
+                        .controlSize(.large).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         .tint(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 166/255, green: 154/255, blue: 242/255, alpha: 1) : UIColor(red: 112/255, green: 101/255, blue: 196/255, alpha: 1) }))
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 } else {
                     Button(action: action.perform) { actionLabel(action) }
                         .buttonStyle(.glass).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
-                        .controlSize(.regular).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .background { expandedHitTarget(action) }
+                        .controlSize(.large).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 }
             } else {
@@ -247,13 +245,6 @@ struct SettingsPageBarContent: View {
                     .buttonStyle(.plain).disabled(!action.enabled).accessibilityLabel(action.title)
             }
         }
-    }
-
-    private func expandedHitTarget(_ action: SettingsPageNavigationItem.Action) -> some View {
-        Button(action: action.perform) {
-            Color.clear.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(!action.enabled).accessibilityHidden(true)
     }
 
     @ViewBuilder private func actionLabel(_ action: SettingsPageNavigationItem.Action) -> some View {

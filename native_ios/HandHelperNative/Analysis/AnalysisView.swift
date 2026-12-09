@@ -93,6 +93,7 @@ struct AnalysisView: View {
             .navigationDestination(isPresented: $historyOpen) { analysisHistory }
             .sheet(item: $reportRoute) { route in
                 GradeAIReportView(analysis: route.analysis, origin: route.origin,
+                                  edgeActive: state.selectedTab == .analysis,
                                   canRegenerate: route.analysis.termID == model.selectedTermID) {
                     guard route.analysis.termID == model.selectedTermID,
                           state.canAccessPrivateData else { return }
@@ -151,7 +152,7 @@ struct AnalysisView: View {
                 }
                 .modifier(AnalysisTopScrollEdge(customActive: customTopEdgeAvailable && state.selectedTab == .analysis))
                 .overlay(alignment: .top) {
-                    SharedTopEdgeEffect(active: state.selectedTab == .analysis && presentedGrade == nil && !historyOpen && scenePhase == .active,
+                    SharedTopEdgeEffect(active: state.selectedTab == .analysis && presentedGrade == nil && !historyOpen && reportRoute == nil && scenePhase == .active,
                                         color: UIColor.systemGroupedBackground.withAlphaComponent(0.85)) { available in
                         customTopEdgeAvailable = available
                     }
@@ -272,7 +273,7 @@ struct AnalysisView: View {
                 .frame(maxWidth: 1060)
                 .frame(maxWidth: .infinity)
         }
-        .modifier(AnalysisTopScrollEdge())
+        .modifier(AnalysisDetailTopEdge(active: state.selectedTab == .analysis && reportRoute == nil))
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle("成绩详情")
         .navigationBarTitleDisplayMode(.inline)
@@ -482,6 +483,7 @@ struct AnalysisView: View {
 
     private var analysisHistory: some View {
         AnalysisHistoryView(snapshot: model.snapshot, selectedTermID: model.selectedTermID,
+                            edgeActive: state.selectedTab == .analysis && reportRoute == nil,
                             open: { showReport($0, origin: .history) },
                             deleting: model.deletingHistory,
                             authenticationRevision: state.authenticationRevision,

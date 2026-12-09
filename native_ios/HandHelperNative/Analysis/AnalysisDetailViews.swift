@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// The same page-owned backdrop used on the analysis home screen, scoped to
+/// each visible destination so covered pages stop sampling their backdrop.
+struct AnalysisDetailTopEdge: ViewModifier {
+    let active: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+    @State private var available = false
+
+    @ViewBuilder private func systemEdge(_ content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(available && active && visible && scenePhase == .active, for: .top)
+        } else {
+            content
+        }
+    }
+
+    func body(content: Content) -> some View {
+        systemEdge(content)
+            .overlay(alignment: .top) {
+                SharedTopEdgeEffect(active: active && visible && scenePhase == .active,
+                                    color: UIColor.systemGroupedBackground.withAlphaComponent(0.85)) { value in
+                    available = value
+                }
+                .frame(height: 0).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+    }
+}
+
 @MainActor
 struct GradeDetailView: View {
     let grade: GradeRecord
@@ -154,6 +185,7 @@ enum AnalysisHistoryPresentation {
 struct AnalysisHistoryView: View {
     let snapshot: AnalysisSnapshot?
     let selectedTermID: Int?
+    var edgeActive = true
     let open: (GradeAIAnalysis) -> Void
     let deleting: Bool
     let authenticationRevision: Int
@@ -202,6 +234,7 @@ struct AnalysisHistoryView: View {
                 Text("暂无历史分析报告").foregroundStyle(.secondary)
             }
         }
+        .modifier(AnalysisDetailTopEdge(active: edgeActive))
         .navigationTitle("历史 AI 分析")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -332,6 +365,7 @@ enum AnalysisReportPresentation {
 struct GradeAIReportView: View {
     let analysis: GradeAIAnalysis
     let origin: AnalysisReportRoute.Origin
+    let edgeActive: Bool
     let onRegenerate: () -> Void
     let canRegenerate: Bool
     private let reportBlocks: [AnalysisReportRenderedBlock]
@@ -340,11 +374,13 @@ struct GradeAIReportView: View {
     init(
         analysis: GradeAIAnalysis,
         origin: AnalysisReportRoute.Origin,
+        edgeActive: Bool = true,
         canRegenerate: Bool = true,
         onRegenerate: @escaping () -> Void
     ) {
         self.analysis = analysis
         self.origin = origin
+        self.edgeActive = edgeActive
         self.canRegenerate = canRegenerate
         self.onRegenerate = onRegenerate
         reportBlocks = AnalysisReportPresentation.renderedBlocks(from: analysis.content)
@@ -368,6 +404,7 @@ struct GradeAIReportView: View {
                 }
                 .padding(20)
             }
+            .modifier(AnalysisDetailTopEdge(active: edgeActive))
             .navigationTitle("分析结果")
             .navigationBarTitleDisplayMode(.inline)
         }
