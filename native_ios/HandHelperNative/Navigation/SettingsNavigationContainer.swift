@@ -298,7 +298,7 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
         transitionState.updateInteractive(id: id, translation: translation, width: view.bounds.width)
         spring.target = transitionState.transition?.progress ?? 0
         spring.parameters = SettingsNavigationSpring.tracking
-        if UIAccessibility.isReduceMotionEnabled {
+        if UIAccessibility.isReduceMotionEnabled || view.window == nil {
             spring.value = spring.target
             render(progress: spring.value, isPush: false)
         } else { startDisplayLinkIfNeeded() }
