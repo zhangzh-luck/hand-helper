@@ -2,6 +2,12 @@ name: Native SwiftUI iOS (unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      diagnostics:
+        description: Build navigation diagnostics IPA
+        type: boolean
+        default: false
+        required: false
   push:
     paths:
       - 'native_ios/**'
@@ -18,6 +24,8 @@ jobs:
   build-and-test:
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      NAV_DIAGNOSTICS_ENABLED: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostics && 'true' || 'false' }}
     defaults:
       run:
         shell: bash
@@ -77,15 +85,20 @@ jobs:
 
       - name: Build iOS Device Release
         run: |
+          build_settings=()
+          if [[ "$NAV_DIAGNOSTICS_ENABLED" == 'true' ]]; then
+            build_settings+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) NAV_TRANSITION_DIAGNOSTICS')
+          fi
           xcodebuild build -project HandHelperNative.xcodeproj -scheme HandHelperNative \
             -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO "${build_settings[@]}"
 
       - name: Package and verify unsigned IPA
         run: |
           app=build/DerivedData/Build/Products/Release-iphoneos/HandHelperNative.app
           test -x "$app/HandHelperNative"
+          python3 -c 'import os,sys; marker=b"HANDHELPER_NAV_DIAGNOSTICS_ABC_COPY_CLEAR_V1"; data=open(sys.argv[1],"rb").read(); expected=os.environ["NAV_DIAGNOSTICS_ENABLED"] == "true"; found=marker in data; print("Navigation diagnostics marker:", found, "expected:", expected); assert found == expected, "Unexpected navigation diagnostics build configuration"' "$app/HandHelperNative"
           test -f "$app/Assets.car"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = 'com.zhangzh.hangassistant.native.dev'
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName' "$app/Info.plist")" = 'AppIcon'
@@ -116,7 +129,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: HandHelperNative-unsigned-ipa
+          name: ${{ (github.event_name == 'workflow_dispatch' && inputs.diagnostics) && 'HandHelperNative-navigation-diagnostics-unsigned-ipa' || 'HandHelperNative-unsigned-ipa' }}
           path: native_ios/build/HandHelperNative-unsigned.ipa
           if-no-files-found: error
           retention-days: 14

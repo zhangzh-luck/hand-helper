@@ -18,6 +18,9 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var editError: String?
     @Environment(\.colorScheme) private var colorScheme
+    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+    @ObservedObject private var navigationDiagnostics = NavigationTransitionDiagnostics.shared
+    #endif
     private var isEditing: Bool { editDraft != nil }
     private var brand: Color {
         colorScheme == .dark ? Color(red: 166 / 255, green: 154 / 255, blue: 242 / 255)
@@ -227,12 +230,49 @@ struct SettingsView: View {
                 }
                 settingsDivider
                 SettingsNavigationButton {
+                    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        let selection = navigationDiagnostics.scenario
+                        if selection == .c {
+                            navigator?.push(title: "关于航的助手") { AboutHandHelperView() }
+                        } else {
+                            navigator?.pushAbout(title: "关于航的助手") {
+                                AboutHandHelperView(useSwiftUITitle: selection != .b)
+                            }
+                        }
+                    } else {
+                        navigator?.pushAbout(title: "关于航的助手") { AboutHandHelperView() }
+                    }
+                    #else
                     navigator?.pushAbout(title: "关于航的助手") { AboutHandHelperView() }
+                    #endif
                 } label: {
                     SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
                 }
                 .padding(.horizontal, 16)
                 .modifier(SettingsRowFrameProbe(name: "关于航的助手"))
+                #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    settingsDivider
+                    Menu {
+                        ForEach(NavigationDiagnosticScenario.allCases, id: \.self) { scenario in
+                            Button {
+                                navigationDiagnostics.scenario = scenario
+                            } label: {
+                                if navigationDiagnostics.scenario == scenario { Label(scenario.rawValue, systemImage: "checkmark") }
+                                else { Text(scenario.rawValue) }
+                            }
+                        }
+                        Divider()
+                        Button("复制诊断日志") { navigationDiagnostics.copy() }
+                        Button("清除诊断日志", role: .destructive) { navigationDiagnostics.clear() }
+                    } label: {
+                        Text("导航诊断：\(navigationDiagnostics.scenario.rawValue)")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 16)
+                    }
+                }
+                #endif
             }
             Button(role: .destructive) {
                 guard (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
@@ -304,6 +344,9 @@ final class SettingsAvatarImageCache: ObservableObject {
 }
 
 private struct AboutHandHelperView: View {
+    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+    var useSwiftUITitle = true
+    #endif
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
     }
@@ -311,7 +354,19 @@ private struct AboutHandHelperView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        if useSwiftUITitle {
+            content.navigationTitle("关于航的助手").navigationBarTitleDisplayMode(.inline)
+        } else {
+            content
+        }
+        #else
+        content.navigationTitle("关于航的助手").navigationBarTitleDisplayMode(.inline)
+        #endif
+    }
+
+    private var content: some View {
         List {
             Section {
                 HStack(spacing: 16) {
@@ -393,8 +448,6 @@ private struct AboutHandHelperView: View {
                 LabeledContent("Build", value: build)
             }
         }
-        .navigationTitle("关于航的助手")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

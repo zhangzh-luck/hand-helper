@@ -29,6 +29,9 @@ final class SettingsNavigator: ObservableObject {
         let host = UIHostingController(rootView: AnyView(content().environment(\.settingsNavigator, self)))
         host.title = title
         host.navigationItem.largeTitleDisplayMode = .never
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.start(navigation: outerNavigationController, destination: host)
+        #endif
         outerNavigationController.pushExperimentalDestination(host)
     }
 
@@ -41,6 +44,11 @@ final class SettingsNavigator: ObservableObject {
         host.title = title
         host.navigationItem.largeTitleDisplayMode = .never
         host.hidesBottomBarWhenPushed = true
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        if title == "关于航的助手", NavigationTransitionDiagnostics.shared.scenario == .c {
+            NavigationTransitionDiagnostics.shared.start(navigation: navigationController, destination: host)
+        }
+        #endif
         navigationController.pushViewController(host, animated: true)
     }
 
@@ -67,15 +75,33 @@ final class NativeRootNavigationController: UINavigationController, UINavigation
 
     func navigationController(_ navigationController: UINavigationController,
                               willShow viewController: UIViewController, animated: Bool) {
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.event("willShow-before", navigation: navigationController, shown: viewController)
+        #endif
         setNavigationBarHidden(viewController === viewControllers.first, animated: animated)
-        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.event("willShow-after", navigation: navigationController, shown: viewController)
+        #endif
+        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+            #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion-before", navigation: self, cancelled: context.isCancelled) }
+            #endif
             self?.reconcileNavigationBar()
+            #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion-after", navigation: self, cancelled: context.isCancelled) }
+            #endif
         }
     }
 
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController, animated: Bool) {
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.event("didShow-before", navigation: navigationController, shown: viewController)
+        #endif
         reconcileNavigationBar()
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.event("didShow", navigation: navigationController, shown: viewController)
+        #endif
     }
 
     private func reconcileNavigationBar() {
@@ -116,9 +142,22 @@ final class SettingsNavigationController: UINavigationController, UINavigationCo
         viewControllers.count > 1
     }
 
+    #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+    func navigationController(_ navigationController: UINavigationController,
+                              willShow viewController: UIViewController, animated: Bool) {
+        NavigationTransitionDiagnostics.shared.event("willShow", navigation: navigationController, shown: viewController)
+        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+            if let self { NavigationTransitionDiagnostics.shared.completion("transition-completion", navigation: self, cancelled: context.isCancelled) }
+        }
+    }
+    #endif
+
     func navigationController(_ navigationController: UINavigationController,
                               didShow viewController: UIViewController,
                               animated: Bool) {
+        #if DEBUG || NAV_TRANSITION_DIAGNOSTICS
+        NavigationTransitionDiagnostics.shared.event("didShow", navigation: navigationController, shown: viewController)
+        #endif
         if viewController is ProfileEditorHostingController {
             if !ownsProfilePopGesture {
                 previousPopGestureDelegate = interactivePopGestureRecognizer?.delegate
