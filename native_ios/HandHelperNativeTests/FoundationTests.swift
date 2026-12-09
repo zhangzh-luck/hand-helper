@@ -236,11 +236,11 @@ final class FoundationTests: XCTestCase {
     func testWindowBackedSettingsNavigatorPushReturnsRootBar() async throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
-        state.selectedTab = .settings
         let tabs = NativeTabController(state: state, deviceIdiom: .phone)
         let navigator = try XCTUnwrap((tabs.viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?.navigator)
         let outer = SettingsNavigationContainer(rootController: tabs)
         tabs.configureOuterSettingsNavigation(outer)
+        tabs.selectedIndex = AppTab.settings.rawValue
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = outer
         window.makeKeyAndVisible()
