@@ -18,7 +18,7 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var editError: String?
     @Environment(\.colorScheme) private var colorScheme
-    @ScaledMetric(relativeTo: .body) private var rootBarHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var rootBarHeight: CGFloat = 60
     private var isEditing: Bool { editDraft != nil }
     private var brand: Color {
         colorScheme == .dark ? Color(red: 166 / 255, green: 154 / 255, blue: 242 / 255)

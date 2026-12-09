@@ -26,13 +26,12 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
     private let dimView = UIView()
     private var activeID: UUID?
     private var displayLink: CADisplayLink?
-    private var animationStart: CFTimeInterval?
-    private var animationDuration: CFTimeInterval = 0
-    private var animationFrom: CGFloat = 0
-    private var animationTarget: CGFloat = 0
+    private var spring = SettingsNavigationSpring(value: 0, target: 0)
+    private var lastFrameTime: CFTimeInterval?
     private var containerAppeared = false
     private var isInteractive = false
     private var transitionAnimated = true
+    private var transitionAppearanceStarted = false
     private var authenticationRevision: Int?
 
     var viewControllers: [UIViewController] { entries.map(\.controller) }
@@ -151,6 +150,7 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
         guard entries.count > 1 else { return }
         activeID = id
         isInteractive = interactive
+        spring = SettingsNavigationSpring(value: 0, target: 0)
         transitionAnimated = animated && !UIAccessibility.isReduceMotionEnabled
         let lower = entries[entries.count - 2].controller
         let upper = entries[entries.count - 1].controller
@@ -161,12 +161,13 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
         dimView.isUserInteractionEnabled = false
         view.addSubview(dimView)
         view.bringSubviewToFront(upper.view)
+        navigationBarTransition.navigationTransitionWillBegin(in: view, from: isPush ? lower : upper,
+                                                               to: isPush ? upper : lower, isPush: isPush)
         if containerAppeared {
             (isPush ? lower : upper).beginAppearanceTransition(false, animated: transitionAnimated)
             (isPush ? upper : lower).beginAppearanceTransition(true, animated: transitionAnimated)
+            transitionAppearanceStarted = true
         }
-        navigationBarTransition.navigationTransitionWillBegin(in: view, from: isPush ? lower : upper,
-                                                               to: isPush ? upper : lower, isPush: isPush)
         transitionParticipant?.navigationTransitionWillBegin(in: view, from: isPush ? lower : upper,
                                                               to: isPush ? upper : lower, isPush: isPush)
         render(progress: 0, isPush: isPush)
@@ -189,19 +190,23 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
 
     private func animate(to target: CGFloat, id: UUID, velocity: CGFloat, animated: Bool) {
         guard let active = transitionState.transition, active.id == id else { return }
-        let start = active.progress
         let reduce = UIAccessibility.isReduceMotionEnabled
         guard animated && !reduce && view.window != nil else {
             render(progress: target, isPush: active.direction == .push)
             finish(id: id, completed: target == 1)
             return
         }
-        let duration = max(0.12, 0.32 * Double(abs(target - start)))
-        animationFrom = start
-        animationTarget = target
-        animationDuration = duration
-        animationStart = nil
+        spring.target = target
+        spring.parameters = active.interactive ? .release : .regular
+        if active.interactive, velocity.isFinite { spring.velocity = velocity / max(view.bounds.width, 1) }
+        startDisplayLinkIfNeeded()
+    }
+
+    private func startDisplayLinkIfNeeded() {
+        guard displayLink == nil else { return }
+        lastFrameTime = nil
         let link = CADisplayLink(target: self, selector: #selector(advanceAnimation(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
         displayLink = link
         link.add(to: .main, forMode: .common)
     }
@@ -212,14 +217,19 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
             displayLink = nil
             return
         }
-        if animationStart == nil { animationStart = link.timestamp }
-        let elapsed = max(0, link.timestamp - (animationStart ?? link.timestamp))
-        let t = min(1, CGFloat(elapsed / animationDuration))
-        let eased = 1 - pow(1 - t, 3)
-        let value = animationFrom + (animationTarget - animationFrom) * eased
-        transitionState.updateProgress(id: id, progress: value)
-        render(progress: value, isPush: active.direction == .push)
-        if t >= 1 { finish(id: id, completed: animationTarget == 1) }
+        let dt = min(0.05, max(0, link.timestamp - (lastFrameTime ?? link.timestamp)))
+        lastFrameTime = link.timestamp
+        spring.advance(CGFloat(dt))
+        transitionState.updateProgress(id: id, progress: spring.value)
+        render(progress: spring.value, isPush: active.direction == .push)
+        if spring.settled {
+            if isInteractive {
+                link.invalidate(); displayLink = nil; lastFrameTime = nil
+            } else {
+                render(progress: spring.target, isPush: active.direction == .push)
+                finish(id: id, completed: spring.target == 1)
+            }
+        }
     }
 
     private func finish(id: UUID, completed: Bool) {
@@ -227,17 +237,16 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
         let isPush = active.direction == .push
         let lower = entries[entries.count - 2].controller
         let upper = entries[entries.count - 1].controller
-        navigationBarTransition.navigationTransitionDidEnd(completed: completed)
-        if containerAppeared {
-            lower.endAppearanceTransition()
-            upper.endAppearanceTransition()
+        if transitionAppearanceStarted {
             if !completed {
                 (isPush ? lower : upper).beginAppearanceTransition(true, animated: false)
                 (isPush ? upper : lower).beginAppearanceTransition(false, animated: false)
-                lower.endAppearanceTransition()
-                upper.endAppearanceTransition()
             }
+            lower.endAppearanceTransition()
+            upper.endAppearanceTransition()
+            transitionAppearanceStarted = false
         }
+        navigationBarTransition.navigationTransitionDidEnd(completed: completed)
         _ = transitionState.finish(id: id, completed: completed)
         if (isPush && !completed) || (!isPush && completed) {
             upper.willMove(toParent: nil)
@@ -287,11 +296,17 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
     func updateInteractivePop(translation: CGFloat) {
         guard let id = activeID, isInteractive else { return }
         transitionState.updateInteractive(id: id, translation: translation, width: view.bounds.width)
-        render(progress: transitionState.transition?.progress ?? 0, isPush: false)
+        spring.target = transitionState.transition?.progress ?? 0
+        spring.parameters = .tracking
+        if UIAccessibility.isReduceMotionEnabled {
+            spring.value = spring.target
+            render(progress: spring.value, isPush: false)
+        } else { startDisplayLinkIfNeeded() }
     }
 
     func endInteractivePop(velocity: CGFloat, cancelled: Bool, animated: Bool = true) {
         guard let id = activeID, isInteractive else { return }
+        transitionState.updateProgress(id: id, progress: spring.value)
         let complete = transitionState.shouldCompleteInteractive(id: id, velocity: velocity,
                                                                    width: view.bounds.width, cancelled: cancelled) ?? false
         isInteractive = false

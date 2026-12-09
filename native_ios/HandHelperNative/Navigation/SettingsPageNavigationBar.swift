@@ -29,10 +29,66 @@ protocol SettingsPageNavigationBarProviding: AnyObject {
     var transitionNavigationBar: SettingsPageNavigationBar? { get }
 }
 
+/// A single owner for the live backdrop and its public color-gradient fallback.
+@MainActor
+final class SettingsNavigationBackground: UIView {
+    static let topExtension: CGFloat = 20
+    static let bottomExtension: CGFloat = 24
+    static let maximumFade: CGFloat = 64
+    private let gradient = CAGradientLayer()
+    private let edgeEffect = EdgeEffectView(frame: .zero)
+    private(set) var usingPrivateBlur = false
+    /// Can be disabled globally if private Core Animation interfaces change.
+    static var privateBlurEnabled = true
+    var color: UIColor = .clear { didSet { updateColors(); setNeedsLayout() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        layer.addSublayer(gradient)
+        addSubview(edgeEffect)
+        edgeEffect.isUserInteractionEnabled = false
+        NotificationCenter.default.addObserver(self, selector: #selector(transparencyChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        updateColors()
+    }
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+    @objc private func transparencyChanged() { setNeedsLayout() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = bounds
+        let start = max(0, 1 - min(Self.maximumFade, bounds.height) / max(bounds.height, 1))
+        gradient.locations = [0, NSNumber(value: Double(start)), 1]
+        CATransaction.commit()
+        let resolved = color.resolvedColor(with: traitCollection)
+        let shouldBlur = Self.privateBlurEnabled && !UIAccessibility.isReduceTransparencyEnabled && resolved.cgColor.alpha > 0.001
+        edgeEffect.frame = bounds
+        edgeEffect.update(content: resolved, blur: shouldBlur, blurRadius: 1, alpha: 1,
+                          rect: bounds, edge: .top, edgeSize: min(Self.maximumFade, bounds.height), transition: .immediate)
+        let useEdge = shouldBlur && edgeEffect.hasAvailableBlur
+        usingPrivateBlur = useEdge
+        edgeEffect.isHidden = !useEdge
+        gradient.isHidden = useEdge
+    }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateColors()
+    }
+    private func updateColors() {
+        let resolved = color.resolvedColor(with: traitCollection)
+        gradient.colors = [resolved.cgColor, resolved.cgColor, resolved.withAlphaComponent(0).cgColor]
+    }
+}
+
 /// Owns the content of one page's bar. Borrowing moves the live view, never a snapshot.
 @MainActor
 final class SettingsPageNavigationBar: UIView {
     let contentController: UIHostingController<SettingsPageBarContent>
+    private let backdrop = SettingsNavigationBackground()
     private(set) var isLoaned = false
     private var edgeInteraction: UIInteraction?
     private weak var associatedScrollView: UIScrollView?
@@ -42,7 +98,9 @@ final class SettingsPageNavigationBar: UIView {
         contentController = UIHostingController(rootView: SettingsPageBarContent(item: item))
         desiredBackgroundColor = item.backgroundColor
         super.init(frame: .zero)
-        backgroundColor = item.backgroundColor
+        backgroundColor = .clear
+        backdrop.color = item.backgroundColor
+        addSubview(backdrop)
         contentController.view.backgroundColor = .clear
         addSubview(contentController.view)
     }
@@ -51,13 +109,15 @@ final class SettingsPageNavigationBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        backdrop.frame = bounds.inset(by: UIEdgeInsets(top: -SettingsNavigationBackground.topExtension,
+                                                      left: 0, bottom: -SettingsNavigationBackground.bottomExtension, right: 0))
         if !isLoaned { contentController.view.frame = bounds }
     }
 
     func update(item: SettingsPageNavigationItem) {
         contentController.rootView = SettingsPageBarContent(item: item)
         desiredBackgroundColor = item.backgroundColor
-        if !isLoaned { backgroundColor = item.backgroundColor }
+        if !isLoaned { backdrop.color = item.backgroundColor }
     }
 
     /// The owner supplies its actual UIKit scroll view; SwiftUI internals are never searched.
@@ -78,6 +138,7 @@ final class SettingsPageNavigationBar: UIView {
     func takeContent() -> UIView? {
         guard !isLoaned, contentController.view.superview === self else { return nil }
         isLoaned = true
+        backdrop.isHidden = true
         return contentController.view
     }
 
@@ -89,25 +150,29 @@ final class SettingsPageNavigationBar: UIView {
         }
         content.frame = bounds
         isLoaned = false
-        backgroundColor = desiredBackgroundColor
+        backdrop.color = desiredBackgroundColor
+        backdrop.isHidden = false
     }
+
+    var transitionBackgroundColor: UIColor { desiredBackgroundColor }
 }
 
 struct SettingsPageBarContent: View {
     let item: SettingsPageNavigationItem
+    private let buttonHeight: CGFloat = 44
     var body: some View {
         ZStack {
-            Text(item.title).font(.headline).lineLimit(1)
+            Text(item.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.horizontal, 90)
             HStack {
-                HStack(spacing: 8) { actions(item.leading) }
+                HStack(spacing: 12) { actions(item.leading) }
                 Spacer(minLength: 0)
-                HStack(spacing: 8) { actions(item.trailing) }
+                HStack(spacing: 12) { actions(item.trailing) }
             }
         }
         .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity, minHeight: 60)
     }
 
     @ViewBuilder private func actions(_ actions: [SettingsPageNavigationItem.Action]) -> some View {
@@ -115,12 +180,12 @@ struct SettingsPageBarContent: View {
             if #available(iOS 26.0, *) {
                 if action.prominent {
                     Button(action: action.perform) { actionLabel(action) }
-                        .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                        .buttonStyle(.glassProminent).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
                         .tint(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 166/255, green: 154/255, blue: 242/255, alpha: 1) : UIColor(red: 112/255, green: 101/255, blue: 196/255, alpha: 1) }))
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 } else {
                     Button(action: action.perform) { actionLabel(action) }
-                        .buttonStyle(.glass).buttonBorderShape(.circle)
+                        .buttonStyle(.glass).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
                         .disabled(!action.enabled).accessibilityLabel(action.title)
                 }
             } else {
@@ -131,7 +196,12 @@ struct SettingsPageBarContent: View {
     }
 
     @ViewBuilder private func actionLabel(_ action: SettingsPageNavigationItem.Action) -> some View {
-        if action.systemImage.isEmpty { Text(action.title) } else { Image(systemName: action.systemImage) }
+        if action.systemImage.isEmpty {
+            Text(action.title).padding(.horizontal, 12).frame(minWidth: buttonHeight, minHeight: buttonHeight)
+        } else {
+            Image(systemName: action.systemImage).font(.system(size: 19, weight: .semibold))
+                .frame(width: buttonHeight, height: buttonHeight)
+        }
     }
 }
 
@@ -165,7 +235,7 @@ final class SettingsNavigationPage<Content: View>: UIViewController, SettingsPag
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let height = max(44, settingsPageNavigationBar.contentController.sizeThatFits(in: CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height)
+        let height = max(60, settingsPageNavigationBar.contentController.sizeThatFits(in: CGSize(width: view.bounds.width, height: .greatestFiniteMagnitude)).height)
         settingsPageNavigationBar.frame = CGRect(x: 0, y: view.safeAreaInsets.top, width: view.bounds.width, height: height)
         if content.additionalSafeAreaInsets.top != height { content.additionalSafeAreaInsets.top = height }
     }

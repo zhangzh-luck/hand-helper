@@ -13,7 +13,7 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
     }
     private var loans: [Loan] = []
     private var overlay: UIView?
-    private let backdrop = UIView()
+    private let backdrop = SettingsNavigationBackground()
     private weak var container: UIView?
     weak var hostController: UIViewController?
     private var transitionController: UIViewController?
@@ -57,8 +57,7 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
             transitionController.addChild(controller)
             clip.addSubview(content)
             controller.didMove(toParent: transitionController)
-            let background = bar.backgroundColor ?? .clear
-            bar.backgroundColor = .clear
+            let background = bar.transitionBackgroundColor
             loans.append(Loan(owner: bar, content: content, page: page, originalParent: originalParent,
                               clip: clip, background: background))
         }
@@ -79,8 +78,9 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
         let secondBar = loans[1].owner.convert(loans[1].owner.bounds, to: loans[1].page.view)
         let y = firstBar.minY + (secondBar.minY - firstBar.minY) * fraction
         let height = firstBar.height + (secondBar.height - firstBar.height) * fraction
-        backdrop.frame = CGRect(x: 0, y: y, width: layer.bounds.width, height: height)
-        backdrop.backgroundColor = blended(loans[0].background, loans[1].background,
+        backdrop.frame = CGRect(x: 0, y: y - SettingsNavigationBackground.topExtension, width: layer.bounds.width,
+                                height: height + SettingsNavigationBackground.topExtension + SettingsNavigationBackground.bottomExtension)
+        backdrop.color = blended(loans[0].background, loans[1].background,
                                             fraction: fraction, traits: container.traitCollection)
         let upperVisible = upperFrame.intersection(layer.bounds)
         let lowerRight = max(layer.bounds.minX, min(lowerFrame.maxX, upperFrame.minX))

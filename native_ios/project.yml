@@ -26,10 +26,12 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: HandHelperNative/HandHelperNative.entitlements
         SUPPORTS_MACCATALYST: NO
+        SWIFT_OBJC_BRIDGING_HEADER: HandHelperNative/EdgeBridging.h
     info:
       path: HandHelperNative/Resources/AppInfo.plist
       properties:
         NSSupportsLiveActivities: true
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:
@@ -41,8 +43,19 @@ targets:
           - CFBundleURLName: com.zhangzh.hangassistant.native.dev.today
             CFBundleURLSchemes: [handhelper]
     dependencies:
+      - target: TelegramEdgeRuntime
       - target: HandHelperLiveActivityWidget
         embed: true
+  TelegramEdgeRuntime:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: TelegramEdgeRuntime
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhangzh.hangassistant.edge-runtime
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
   HandHelperLiveActivityWidget:
     type: app-extension
     platform: iOS

@@ -26,7 +26,7 @@ final class SettingsNavigator: ObservableObject {
         let root = AnyView(content().environment(\.settingsNavigator, self))
         if usesCustomNavigation, let outerContainer {
             let back = SettingsPageNavigationItem.Action(title: "返回", systemImage: "chevron.left") { [weak self] in self?.pop() }
-            let page = SettingsNavigationPage(item: SettingsPageNavigationItem(title: title, leading: [back])) { root }
+            let page = SettingsNavigationPage(item: SettingsPageNavigationItem(title: title, leading: [back], backgroundColor: UIColor.systemGroupedBackground.withAlphaComponent(0.85))) { root }
             _ = outerContainer.push(page)
             return
         }

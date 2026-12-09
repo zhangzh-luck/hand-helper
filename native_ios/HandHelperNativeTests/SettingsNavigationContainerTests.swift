@@ -5,6 +5,16 @@ import SwiftUI
 
 @MainActor
 final class SettingsNavigationContainerTests: XCTestCase {
+    func testNavigationBackgroundFallsBackWhenPrivateBlurDisabled() {
+        let oldValue = SettingsNavigationBackground.privateBlurEnabled
+        defer { SettingsNavigationBackground.privateBlurEnabled = oldValue }
+        SettingsNavigationBackground.privateBlurEnabled = false
+        let background = SettingsNavigationBackground(frame: CGRect(x: 0, y: 0, width: 320, height: 100))
+        background.color = .systemBackground
+        background.layoutIfNeeded()
+        XCTAssertFalse(background.usingPrivateBlur)
+    }
+
     func testContainmentAndMultilevelNavigation() {
         let root = UIViewController()
         let container = SettingsNavigationContainer(rootController: root)
@@ -77,6 +87,9 @@ final class SettingsNavigationContainerTests: XCTestCase {
         container.endInteractivePop(velocity: 0, cancelled: true, animated: false)
         XCTAssertEqual(page.events.suffix(2), ["willAppear", "didAppear"])
         XCTAssertEqual(root.events.suffix(2), ["willDisappear", "didDisappear"])
+        XCTAssertEqual(page.events.filter { $0 == "didAppear" }.count, 2)
+        XCTAssertEqual(root.events.filter { $0 == "didAppear" }.count, 1,
+                       "A cancelled pop must not complete an appearance for the covered page")
     }
 
     func testCompatibleBarsAreReturnedAfterInteractiveCancellation() {
@@ -150,6 +163,8 @@ final class SettingsNavigationContainerTests: XCTestCase {
         await fulfillment(of: [pushed], timeout: 3)
         XCTAssertTrue(root.settingsPageNavigationBar.contentController.parent === root)
         XCTAssertTrue(page.settingsPageNavigationBar.contentController.parent === page)
+        XCTAssertTrue(root.settingsPageNavigationBar.contentController.view.superview === root.settingsPageNavigationBar)
+        XCTAssertTrue(page.settingsPageNavigationBar.contentController.view.superview === page.settingsPageNavigationBar)
         observer.onEnd = nil
         XCTAssertTrue(container.beginInteractivePop())
         container.updateInteractivePop(translation: 80)
