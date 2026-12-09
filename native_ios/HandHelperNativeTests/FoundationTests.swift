@@ -198,6 +198,27 @@ final class FoundationTests: XCTestCase {
     }
 
     @MainActor
+    func testOuterNavigationKeepsTabRootAndReconcilesNavigationBar() throws {
+        let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
+        let tabs = NativeTabController(state: state, deviceIdiom: .phone)
+        let children = try XCTUnwrap(tabs.viewControllers)
+        let outer = NativeRootNavigationController(rootViewController: tabs)
+        tabs.configureOuterSettingsNavigation(outer)
+        XCTAssertTrue(outer.viewControllers.first === tabs)
+        XCTAssertTrue(outer.isNavigationBarHidden)
+
+        let detail = UIViewController()
+        outer.setViewControllers([tabs, detail], animated: false)
+        outer.navigationController(outer, didShow: detail, animated: false)
+        XCTAssertFalse(outer.isNavigationBarHidden)
+        outer.setViewControllers([tabs], animated: false)
+        outer.navigationController(outer, didShow: tabs, animated: false)
+        XCTAssertTrue(outer.isNavigationBarHidden)
+        let remaining = try XCTUnwrap(tabs.viewControllers)
+        XCTAssertTrue(zip(children, remaining).allSatisfy { $0.0 === $0.1 })
+    }
+
+    @MainActor
     func testIPadSidebarKeepsExistingControllersAndSelection() throws {
         let state = AppState(api: MockAPIClient(), sessionStore: MemorySessionStore())
         state.selectedTab = .timetable

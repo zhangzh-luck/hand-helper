@@ -345,7 +345,7 @@ private struct NativeTabContainer: UIViewControllerRepresentable {
     let scheduleEditor: ScheduleEditorCoordinator
     let manualCourseEditor: ManualCourseEditorCoordinator
 
-    func makeUIViewController(context: Context) -> NativeTabController {
+    func makeUIViewController(context: Context) -> NativeRootNavigationController {
         let controller = NativeTabController(state: state, onAvatarPreview: onAvatarPreview,
                                              avatarPreviewCoordinator: avatarPreviewCoordinator,
                                              timetableDetail: timetableDetail, gradeDetail: gradeDetail,
@@ -356,11 +356,14 @@ private struct NativeTabContainer: UIViewControllerRepresentable {
             guard let state else { return }
             state.selectedTab = tab
         }
-        return controller
+        let navigation = NativeRootNavigationController(rootViewController: controller)
+        controller.configureOuterSettingsNavigation(navigation)
+        return navigation
     }
 
-    func updateUIViewController(_ controller: NativeTabController, context: Context) {
-        controller.apply(state: state,
+    func updateUIViewController(_ controller: NativeRootNavigationController, context: Context) {
+        guard let tabController = controller.viewControllers.first as? NativeTabController else { return }
+        tabController.apply(state: state,
                          suppressKeyboardTabBarUpdates: manualCourseEditor.isPresenting)
     }
 }
@@ -378,6 +381,11 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate 
     private var settingsEditOwnsVisibility = false
     private var configuredHomeAvatarData: Data?
     private var hasConfiguredHomeAvatar = false
+
+    func configureOuterSettingsNavigation(_ navigation: NativeRootNavigationController) {
+        (viewControllers?[AppTab.settings.rawValue] as? SettingsNavigationController)?
+            .navigator.outerNavigationController = navigation
+    }
 
     init(state: AppState, onAvatarPreview: @escaping @MainActor (TodayAvatarPreviewRoute) -> Void = { _ in },
          avatarPreviewCoordinator: AvatarPreviewCoordinator = AvatarPreviewCoordinator(),

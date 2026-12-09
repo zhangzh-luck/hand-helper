@@ -227,7 +227,7 @@ struct SettingsView: View {
                 }
                 settingsDivider
                 SettingsNavigationButton {
-                    navigator?.push(title: "关于航的助手") { AboutHandHelperView() }
+                    navigator?.pushAbout(title: "关于航的助手") { AboutHandHelperView() }
                 } label: {
                     SettingsNavigationRow(title: "关于航的助手", assetName: "BrandMark")
                 }

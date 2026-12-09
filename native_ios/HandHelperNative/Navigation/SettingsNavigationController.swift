@@ -17,6 +17,20 @@ extension EnvironmentValues {
 @MainActor
 final class SettingsNavigator: ObservableObject {
     fileprivate weak var navigationController: SettingsNavigationController?
+    weak var outerNavigationController: NativeRootNavigationController?
+
+    /// Only the About page participates in this isolated iPhone experiment.
+    func pushAbout<Content: View>(title: String, @ViewBuilder content: () -> Content) {
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              let outerNavigationController else {
+            push(title: title, content: content)
+            return
+        }
+        let host = UIHostingController(rootView: AnyView(content().environment(\.settingsNavigator, self)))
+        host.title = title
+        host.navigationItem.largeTitleDisplayMode = .never
+        outerNavigationController.pushExperimentalDestination(host)
+    }
 
     func push<Content: View>(title: String, allowsProfileEditorSwipe: Bool = false,
                              @ViewBuilder content: () -> Content) {
@@ -32,6 +46,40 @@ final class SettingsNavigator: ObservableObject {
 
     func pop() {
         navigationController?.popViewController(animated: true)
+    }
+}
+
+/// The tab controller remains the root item; UIKit owns the push and pop.
+@MainActor
+final class NativeRootNavigationController: UINavigationController, UINavigationControllerDelegate {
+    override init(rootViewController: UIViewController) {
+        super.init(rootViewController: rootViewController)
+        delegate = self
+        setNavigationBarHidden(true, animated: false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(rootViewController:)") }
+
+    func pushExperimentalDestination(_ controller: UIViewController) {
+        guard viewControllers.count == 1, transitionCoordinator == nil else { return }
+        pushViewController(controller, animated: true)
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              willShow viewController: UIViewController, animated: Bool) {
+        setNavigationBarHidden(viewController === viewControllers.first, animated: animated)
+        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.reconcileNavigationBar()
+        }
+    }
+
+    func navigationController(_ navigationController: UINavigationController,
+                              didShow viewController: UIViewController, animated: Bool) {
+        reconcileNavigationBar()
+    }
+
+    private func reconcileNavigationBar() {
+        setNavigationBarHidden(topViewController === viewControllers.first, animated: false)
     }
 }
 
