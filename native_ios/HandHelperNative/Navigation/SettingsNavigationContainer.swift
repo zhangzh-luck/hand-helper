@@ -197,7 +197,7 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
             return
         }
         spring.target = target
-        spring.parameters = active.interactive ? .release : .regular
+        spring.parameters = active.interactive ? SettingsNavigationSpring.release : SettingsNavigationSpring.regular
         if active.interactive, velocity.isFinite { spring.velocity = velocity / max(view.bounds.width, 1) }
         startDisplayLinkIfNeeded()
     }
@@ -297,7 +297,7 @@ final class SettingsNavigationContainer: UIViewController, UIGestureRecognizerDe
         guard let id = activeID, isInteractive else { return }
         transitionState.updateInteractive(id: id, translation: translation, width: view.bounds.width)
         spring.target = transitionState.transition?.progress ?? 0
-        spring.parameters = .tracking
+        spring.parameters = SettingsNavigationSpring.tracking
         if UIAccessibility.isReduceMotionEnabled {
             spring.value = spring.target
             render(progress: spring.value, isPush: false)
