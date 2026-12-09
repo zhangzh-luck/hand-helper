@@ -74,12 +74,11 @@ final class SettingsNavigationBarTransition: SettingsNavigationTransitionPartici
         let lowerFrame = loans[0].page.view.frame
         let upperFrame = loans[1].page.view.frame
         let fraction = isPush ? progress : 1 - progress
-        let firstBar = loans[0].owner.convert(loans[0].owner.bounds, to: loans[0].page.view)
-        let secondBar = loans[1].owner.convert(loans[1].owner.bounds, to: loans[1].page.view)
-        let y = firstBar.minY + (secondBar.minY - firstBar.minY) * fraction
-        let height = firstBar.height + (secondBar.height - firstBar.height) * fraction
-        backdrop.frame = CGRect(x: 0, y: y - SettingsNavigationBackground.topExtension, width: layer.bounds.width,
-                                height: height + SettingsNavigationBackground.topExtension + SettingsNavigationBackground.bottomExtension)
+        let firstBackground = loans[0].owner.backgroundFrame(in: layer)
+        let secondBackground = loans[1].owner.backgroundFrame(in: layer)
+        let y = firstBackground.minY + (secondBackground.minY - firstBackground.minY) * fraction
+        let bottom = firstBackground.maxY + (secondBackground.maxY - firstBackground.maxY) * fraction
+        backdrop.frame = CGRect(x: layer.bounds.minX, y: y, width: layer.bounds.width, height: max(0, bottom - y))
         backdrop.color = blended(loans[0].background, loans[1].background,
                                             fraction: fraction, traits: container.traitCollection)
         let upperVisible = upperFrame.intersection(layer.bounds)

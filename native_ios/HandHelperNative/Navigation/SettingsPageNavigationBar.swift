@@ -107,10 +107,29 @@ final class SettingsPageNavigationBar: UIView {
 
     required init?(coder: NSCoder) { fatalError("Use init(item:)") }
 
+    /// The bar is only the button row; the backdrop must begin above the window,
+    /// including the status-bar safe area, and end below the row's bottom edge.
+    func backgroundFrame(in coordinateView: UIView) -> CGRect {
+        let windowTop = window.map { convert($0.bounds, from: $0).minY } ?? 0
+        let top = min(0, windowTop) - SettingsNavigationBackground.topExtension
+        let bottom = bounds.maxY + SettingsNavigationBackground.bottomExtension
+        return convert(CGRect(x: bounds.minX, y: top, width: bounds.width,
+                              height: max(0, bottom - top)), to: coordinateView)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        backdrop.frame = bounds.inset(by: UIEdgeInsets(top: -SettingsNavigationBackground.topExtension,
-                                                      left: 0, bottom: -SettingsNavigationBackground.bottomExtension, right: 0))
+        backdrop.frame = backgroundFrame(in: self)
         if !isLoaned { contentController.view.frame = bounds }
     }
 

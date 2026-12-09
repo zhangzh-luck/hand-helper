@@ -5,6 +5,19 @@ import SwiftUI
 
 @MainActor
 final class SettingsNavigationContainerTests: XCTestCase {
+    func testNavigationBackgroundCoversWindowTopForDifferentBarPositions() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let bar = SettingsPageNavigationBar(item: SettingsPageNavigationItem(title: "Title"))
+        window.addSubview(bar)
+        for top in [CGFloat(0), 20, 59, 90] {
+            bar.frame = CGRect(x: 0, y: top, width: 390, height: 60)
+            bar.layoutIfNeeded()
+            let frame = bar.backgroundFrame(in: window)
+            XCTAssertEqual(frame.minY, -SettingsNavigationBackground.topExtension, accuracy: 0.001)
+            XCTAssertEqual(frame.maxY, top + 60 + SettingsNavigationBackground.bottomExtension, accuracy: 0.001)
+        }
+    }
+
     func testNavigationBackgroundFallsBackWhenPrivateBlurDisabled() {
         let oldValue = SettingsNavigationBackground.privateBlurEnabled
         defer { SettingsNavigationBackground.privateBlurEnabled = oldValue }
