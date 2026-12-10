@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var saving = false
     @State private var editError: String?
     @State private var customEdgeAvailable = false
+    @State private var profilePhotoIsOver = false
     @Environment(\.colorScheme) private var colorScheme
     @ScaledMetric(relativeTo: .body) private var rootBarHeight: CGFloat = 60
     private var isEditing: Bool { editDraft != nil }
@@ -86,8 +87,9 @@ struct SettingsView: View {
                                      active: state.selectedTab == .settings && scenePhase == .active,
                                      barHeight: navigator?.usesCustomNavigation == true ? rootBarHeight : nil,
                                      navigationBar: navigator?.usesCustomNavigation == true ? navigator?.rootBar : nil,
-                                     content: AnyView(activeContent))
+                                     content: AnyView(activeContent), onPhotoAppearanceChanged: { profilePhotoIsOver = $0 })
                     .accessibilityIdentifier("HANDHELPER_TELEGRAM_PROFILE_V2_ACTIVE")
+                    .toolbarColorScheme(profilePhotoIsOver ? .dark : nil, for: .navigationBar)
                 #else
                 AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
                                       authenticationRevision: state.authenticationRevision,

@@ -10,6 +10,7 @@ struct TelegramSettingsPage: UIViewControllerRepresentable {
     let barHeight: CGFloat?
     let navigationBar: SettingsPageNavigationBar?
     let content: AnyView
+    var onPhotoAppearanceChanged: (Bool) -> Void = { _ in }
 
     func makeUIViewController(context: Context) -> TelegramSettingsController {
         TelegramSettingsController(content: content)
@@ -17,7 +18,8 @@ struct TelegramSettingsPage: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: TelegramSettingsController, context: Context) {
         controller.update(profile: profile, editing: editing, active: active,
-                          barHeight: barHeight, navigationBar: navigationBar, content: content)
+                          barHeight: barHeight, navigationBar: navigationBar, content: content,
+                          onPhotoAppearanceChanged: onPhotoAppearanceChanged)
     }
 }
 
@@ -27,8 +29,11 @@ private final class LocalProfilePhoto: UIView {
     private let imageView = UIImageView()
     private let shape = CAShapeLayer()
     private let shade = CAGradientLayer()
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterialDark))
-    private let blurFade = CAGradientLayer()
+    private let topShade = CAGradientLayer()
+    private let blur = UIImageView()
+    private let blurQueue = DispatchQueue(label: "com.handhelper.profile-v2.blur", qos: .userInitiated)
+    private var blurGeneration = AccountAvatarBlurGeneration()
+    private var blurTargetPixels = 0
     private(set) var side: CGFloat = 0
     var onActivate: (() -> Void)?
 
@@ -44,14 +49,13 @@ private final class LocalProfilePhoto: UIView {
         imageView.clipsToBounds = true
         addSubview(imageView)
         layer.mask = shape
-        shade.colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.42).cgColor]
-        shade.locations = [0.55, 1.0]
-        imageView.layer.addSublayer(shade)
+        blur.contentMode = .scaleAspectFill
         blur.isUserInteractionEnabled = false
-        blur.layer.mask = blurFade
-        blurFade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
-        blurFade.locations = [0, 1]
         imageView.addSubview(blur)
+        shade.colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.7).cgColor]
+        imageView.layer.addSublayer(shade)
+        topShade.colors = [UIColor.black.withAlphaComponent(0.35).cgColor, UIColor.clear.cgColor]
+        imageView.layer.addSublayer(topShade)
         isAccessibilityElement = true
         accessibilityLabel = "个人头像"
         accessibilityTraits = .button
@@ -59,18 +63,43 @@ private final class LocalProfilePhoto: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func setImage(_ image: UIImage?) { imageView.image = image }
+    func setImage(_ image: UIImage?) {
+        imageView.image = image
+        _ = blurGeneration.advance()
+        blurTargetPixels = 0
+        blur.image = nil
+        requestBlurIfNeeded()
+    }
+
+    private func requestBlurIfNeeded() {
+        let scale = traitCollection.displayScale
+        let target = Int(min(AccountAvatarBlur.maximumPixels, side * scale).rounded())
+        guard target > 0, target != blurTargetPixels, let image = imageView.image, let source = image.cgImage else { return }
+        let generation = blurGeneration.advance()
+        blurTargetPixels = target
+        let width = side
+        let orientation = image.imageOrientation
+        blurQueue.async { [weak self] in
+            let result = AccountAvatarBlur.render(source, targetWidth: width, displayScale: scale)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.blurGeneration.isCurrent(generation) else { return }
+                self.blur.image = result.map { UIImage(cgImage: $0, scale: 1, orientation: orientation) }
+            }
+        }
+    }
 
     func layoutPhoto(side: CGFloat) {
-        guard side > 0, side != self.side else { return }
+        guard side > 0 else { return }
+        if side == self.side { requestBlurIfNeeded(); return }
         self.side = side
         transform = .identity
         bounds = CGRect(x: 0, y: 0, width: side, height: side)
         imageView.frame = bounds
-        shade.frame = bounds
-        blur.frame = CGRect(x: 0, y: side * 0.65, width: side, height: side * 0.35)
-        blurFade.frame = blur.bounds
+        blur.frame = bounds
+        shade.frame = CGRect(x: 0, y: side * 0.6, width: side, height: side * 0.4)
+        topShade.frame = CGRect(x: 0, y: 0, width: side, height: min(150, side * 0.4))
         shape.frame = bounds
+        requestBlurIfNeeded()
     }
 
     func apply(_ pose: ProfilePhotoPose, scroll: CGFloat, writer: ProfileMotionWriter) {
@@ -82,6 +111,7 @@ private final class LocalProfilePhoto: UIView {
                                                topRadius: pose.topRadius / scale,
                                                bottomRadius: pose.bottomRadius / scale))
         writer.opacity(shade, Float(pose.tail))
+        writer.opacity(topShade, Float(pose.overPhoto))
         writer.alpha(blur, pose.tail)
     }
 }
@@ -114,10 +144,16 @@ final class TelegramSettingsController: UIViewController {
     private var contentHeight: CGFloat = 0
     private var measuredNameWidth: CGFloat = 0
     private var measuredTitleWidth: CGFloat = 0
+    private var expandedNameSize: CGSize = .zero
+    private var contentRestY: CGFloat = 0
+    private let expandHaptic = UIImpactFeedbackGenerator(style: .rigid)
+    private let collapseHaptic = UIImpactFeedbackGenerator(style: .soft)
     // Only a trusted device-geometry provider may set this; nil leaves the decoration disabled.
     private var suctionIsland: CGRect?
     private var suctionArea: CGRect = .zero
     private weak var navigationBar: SettingsPageNavigationBar?
+    private var onPhotoAppearanceChanged: (Bool) -> Void = { _ in }
+    private var photoIsOver = false
 
     init(content: AnyView) {
         contentHost = UIHostingController(rootView: content)
@@ -146,8 +182,8 @@ final class TelegramSettingsController: UIViewController {
         titleLabel.numberOfLines = 2
         titleLabel.textColor = .label
         photoTitleLabel.font = titleLabel.font
-        photoTitleLabel.textAlignment = .center
-        photoTitleLabel.numberOfLines = 2
+        photoTitleLabel.textAlignment = .left
+        photoTitleLabel.numberOfLines = 0
         photoTitleLabel.textColor = .white
         photoTitleLabel.isAccessibilityElement = false
         titleLineLabel.font = .systemFont(ofSize: 17, weight: .bold)
@@ -186,9 +222,10 @@ final class TelegramSettingsController: UIViewController {
                                                name: UIResponder.keyboardWillHideNotification, object: nil)
     }
 
-    func update(profile: LocalProfile, editing: Bool, active: Bool, barHeight: CGFloat?, navigationBar: SettingsPageNavigationBar?, content: AnyView) {
+    func update(profile: LocalProfile, editing: Bool, active: Bool, barHeight: CGFloat?, navigationBar: SettingsPageNavigationBar?, content: AnyView, onPhotoAppearanceChanged: @escaping (Bool) -> Void) {
         loadViewIfNeeded()
         self.navigationBar = navigationBar
+        self.onPhotoAppearanceChanged = onPhotoAppearanceChanged
         // CoreList owns its pan; the bar's Telegram EdgeEffect stays active without a stale UIScrollView.
         navigationBar?.associateScrollView(nil)
         self.avatarTop = barHeight.map(SettingsAvatarHeaderLayout.avatarTop(barHeight:)) ?? 32
@@ -233,9 +270,15 @@ final class TelegramSettingsController: UIViewController {
         measuredNameWidth = (name as NSString).size(withAttributes: [.font: titleLabel.font ?? UIFont.systemFont(ofSize: 28)]).width
         measuredTitleWidth = (name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .bold)]).width
         titleLabel.bounds = CGRect(x: 0, y: 0, width: max(0, width - 64), height: 40)
-        photoTitleLabel.bounds = titleLabel.bounds
+        let maxNameWidth = max(1, width - 32)
+        let nameRect = (name as NSString).boundingRect(with: CGSize(width: maxNameWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: photoTitleLabel.font ?? UIFont.boldSystemFont(ofSize: 28)], context: nil)
+        expandedNameSize = CGSize(width: min(maxNameWidth, ceil(nameRect.width)), height: min(max(1, width - 36), max(1, ceil(nameRect.height))))
+        photoTitleLabel.bounds = CGRect(origin: .zero, size: expandedNameSize)
+        photoTitleLabel.adjustsFontSizeToFitWidth = true
+        photoTitleLabel.minimumScaleFactor = 0.5
         titleLineLabel.bounds = titleLabel.bounds
         let bodyY = top + (isEditingProfile ? 0 : 40) + (isEditingProfile ? 14 : 40)
+        contentRestY = bodyY
         let size = contentHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         contentHeight = max(size.height, 1)
         contentContainer.frame = CGRect(x: x, y: bodyY, width: width, height: contentHeight)
@@ -280,6 +323,7 @@ final class TelegramSettingsController: UIViewController {
 
     private func beginDrag() {
         didDragSinceTouchDown = true
+        if !isEditingProfile && hasImage { (expanded ? collapseHaptic : expandHaptic).prepare() }
         pageMotion.endBake()
         scroller.bouncesAtTop = isEditingProfile
         if !isEditingProfile && hasImage {
@@ -352,18 +396,23 @@ final class TelegramSettingsController: UIViewController {
 
     private func toggle(_ toggle: ProfilePhotoToggle?) {
         switch toggle {
-        case .expand: setExpanded(true, animated: true)
-        case .collapse: setExpanded(false, animated: true)
+        case .expand: setExpanded(true, animated: true, userInitiated: true)
+        case .collapse: setExpanded(false, animated: true, userInitiated: true)
         case nil: break
         }
     }
 
-    @objc private func photoTapped() { setExpanded(!expanded, animated: true) }
+    @objc private func photoTapped() { setExpanded(!expanded, animated: true, userInitiated: true) }
 
-    private func setExpanded(_ value: Bool, animated: Bool) {
+    private func setExpanded(_ value: Bool, animated: Bool, userInitiated: Bool = false) {
         guard !value || (!isEditingProfile && hasImage && scroller.offset <= 0.5 && profilePhotoExpansionFits(containerSize: view.bounds.size, bandWidth: min(view.bounds.width, 600))) else { return }
         guard value != expanded || (!animated && motion.value(.expand) != 0) else { return }
+        let changed = value != expanded
         expanded = value
+        if userInitiated && changed {
+            if value { expandHaptic.impactOccurred(intensity: 0.9); collapseHaptic.prepare() }
+            else { collapseHaptic.impactOccurred(intensity: 0.6); expandHaptic.prepare() }
+        }
         if animated {
             motion.animate(.expand, to: value ? 1 : 0, .spring(value ? 0.38 : 0.42, bounce: 0.3))
         } else {
@@ -389,18 +438,30 @@ final class TelegramSettingsController: UIViewController {
         applySuction(collapse: collapse, pose: pose, scroll: state.offset, writer: writer)
         let titleCenter = CGPoint(x: titles.nameCenter.x, y: titles.nameCenter.y + state.offset)
         writer.center(titleLabel, titleCenter)
-        writer.center(photoTitleLabel, titleCenter)
+        let amount = min(1, max(0, state.expand))
+        let expandedCenter = CGPoint(x: x + 16 + expandedNameSize.width / 2,
+                                     y: width - 18 - expandedNameSize.height / 2 + state.offset)
+        writer.center(photoTitleLabel, CGPoint(x: ProfileCurve.mix(titleCenter.x, expandedCenter.x, amount),
+                                               y: ProfileCurve.mix(titleCenter.y, expandedCenter.y, amount)))
         writer.center(titleLineLabel, titleCenter)
         let titleTransform = CGAffineTransform(scaleX: titles.nameScale, y: titles.nameScale)
         writer.transform(titleLabel, titleTransform)
-        writer.transform(photoTitleLabel, titleTransform)
+        let photoTitleScale = ProfileCurve.mix(titles.nameScale, 1, amount)
+        writer.transform(photoTitleLabel, CGAffineTransform(scaleX: photoTitleScale, y: photoTitleScale))
         writer.transform(titleLineLabel, CGAffineTransform(scaleX: titles.titleLineScale, y: titles.titleLineScale))
         writer.alpha(titleLabel, titles.nameBlockAlpha * (1 - pose.overPhoto))
-        writer.alpha(photoTitleLabel, titles.nameBlockAlpha * pose.overPhoto)
+        writer.alpha(photoTitleLabel, pose.overPhoto)
         writer.alpha(titleLineLabel, titles.titleLineAlpha * (1 - pose.overPhoto))
-        writer.boundsOriginY(contentContainer, -pose.contentShift)
+        // The local page has no status or actions: the first section begins 24 pt below the expanded square.
+        let contentShift = (width + 24 - contentRestY) * state.expand
+        writer.boundsOriginY(contentContainer, -contentShift)
         writer.event { [weak self] in
             guard let self else { return }
+            let overPhoto = pose.overPhoto >= 0.5 && !self.isEditingProfile
+            if self.photoIsOver != overPhoto {
+                self.photoIsOver = overPhoto
+                DispatchQueue.main.async { [weak self] in self?.onPhotoAppearanceChanged(overPhoto) }
+            }
             self.navigationBar?.updateRootBackdrop(progress: max(0, min(1, state.expand)), editing: self.isEditingProfile,
                                                    offset: state.offset, active: self.active)
         }
