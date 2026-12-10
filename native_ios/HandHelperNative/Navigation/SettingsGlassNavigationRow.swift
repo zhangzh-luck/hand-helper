@@ -5,6 +5,7 @@ import UIKit
 /// their identities when SwiftUI replaces the navigation item value.
 @MainActor
 final class SettingsGlassNavigationRow: UIView {
+    @MainActor
     private final class Slot {
         let capsule: SettingsGlassCapsule
         let animator: SettingsGlassInPlaceAnimator

@@ -206,6 +206,7 @@ final class SettingsGlassInPlaceAnimator {
 
     deinit { displayLink?.invalidate() }
 
+    @MainActor
     private final class DisplayLinkTarget: NSObject {
         weak var owner: SettingsGlassInPlaceAnimator?
         init(owner: SettingsGlassInPlaceAnimator) { self.owner = owner }
