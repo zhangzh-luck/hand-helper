@@ -78,10 +78,14 @@ jobs:
 
       - name: Run XCTest
         run: |
+          test_flags=()
+          if [[ "$TEST_CONFIGURATION" == ProfileV2Release ]]; then
+            test_flags+=('OTHER_SWIFT_FLAGS=$(inherited) -D SETTINGS_LAYOUT_TESTING')
+          fi
           xcodebuild test -project HandHelperNative.xcodeproj -scheme HandHelperNative \
             -configuration "$TEST_CONFIGURATION" \
             -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
-            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO "${test_flags[@]}"
 
       - name: Build iOS Device Release
         run: |

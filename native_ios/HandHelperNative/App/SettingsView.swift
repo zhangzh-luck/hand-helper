@@ -324,7 +324,7 @@ struct SettingsView: View {
     }
 }
 
-#if DEBUG
+#if DEBUG || SETTINGS_LAYOUT_TESTING
 struct SettingsRowFramesKey: PreferenceKey {
     static var defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -336,7 +336,7 @@ struct SettingsRowFramesKey: PreferenceKey {
 struct SettingsRowFrameProbe: ViewModifier {
     let name: String
     @ViewBuilder func body(content: Content) -> some View {
-        #if DEBUG
+        #if DEBUG || SETTINGS_LAYOUT_TESTING
         content.background {
             GeometryReader { proxy in
                 Color.clear.preference(key: SettingsRowFramesKey.self, value: [name: proxy.frame(in: .global)])
