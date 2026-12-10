@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var state: AppState
     @Environment(\.settingsNavigator) private var navigator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var avatarImageCache = SettingsAvatarImageCache()
     @StateObject private var editorAvatarCache = SettingsAvatarImageCache()
@@ -53,6 +54,7 @@ struct SettingsView: View {
         .onAppear { updateStaticBackdrop() }
         .onChange(of: scenePhase) { _, _ in updateStaticBackdrop() }
         .onChange(of: reduceMotion) { _, _ in updateStaticBackdrop() }
+        .onChange(of: dynamicTypeSize) { _, _ in updateStaticBackdrop() }
         .onChange(of: state.currentProfile.avatarData) { _, _ in updateStaticBackdrop() }
         .onChange(of: isEditing) { _, _ in updateStaticBackdrop() }
         .onDisappear {
@@ -74,11 +76,20 @@ struct SettingsView: View {
 
     private var settingsPage: some View {
         Group {
-            if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
+            if #available(iOS 18.0, *), !reduceMotion, !dynamicTypeSize.isAccessibilitySize, state.currentProfile.avatarData != nil {
+                #if TELEGRAM_PROFILE_V2
+                TelegramSettingsPage(profile: editDraft ?? state.currentProfile, editing: isEditing,
+                                     active: state.selectedTab == .settings && scenePhase == .active,
+                                     barHeight: navigator?.usesCustomNavigation == true ? rootBarHeight : nil,
+                                     navigationBar: navigator?.usesCustomNavigation == true ? navigator?.rootBar : nil,
+                                     content: AnyView(activeContent))
+                    .accessibilityIdentifier("HANDHELPER_TELEGRAM_PROFILE_V2_ACTIVE")
+                #else
                 AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
                                       authenticationRevision: state.authenticationRevision,
                                       isActive: state.selectedTab == .settings && scenePhase == .active,
                                       rootBarHeight: navigator?.usesCustomNavigation == true ? rootBarHeight : nil) { activeContent }
+                #endif
             } else {
                 ScrollViewReader { proxy in
                 ScrollView {
@@ -141,7 +152,7 @@ struct SettingsView: View {
 
     private func updateStaticBackdrop() {
         guard let navigator, navigator.usesCustomNavigation else { return }
-        if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil { return }
+        if #available(iOS 18.0, *), !reduceMotion, !dynamicTypeSize.isAccessibilitySize, state.currentProfile.avatarData != nil { return }
         navigator.rootBar.onRootBlurAvailabilityChanged = { available in
             DispatchQueue.main.async { customEdgeAvailable = available }
         }

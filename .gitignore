@@ -44,3 +44,8 @@ native_ios/build/
 native_ios/.tools/
 native_ios/**/*.xcuserstate
 native_ios/**/*.xcuserdata/
+
+# Local upstream research material; the selectively ported sources live under native_ios/.
+/telegram-upstream/
+/telegram-source.tar.gz
+/tree-list.txt

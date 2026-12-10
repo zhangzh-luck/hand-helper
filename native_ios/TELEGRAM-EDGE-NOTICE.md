@@ -47,3 +47,29 @@ glass behavior have not been validated against Telegram on a device.
 `SettingsGlassNavigationRow.swift` integrates these components in the existing
 page-owned hosting controller; page transitions first settle in-place motion
 and retain the existing view-controller containment and loan mechanism.
+## Settings profile interaction (experimental)
+
+The `TelegramProfileCoreList` sources and the upstream-derived sources in
+`HandHelperNative/TelegramProfile` are from Telegram-iOS commit
+`4334a025cfdfcbf10ed5d98d5f07914797e7c19f`: CoreList, ProfileModel,
+ProfileMotion, ProfileScreen and Display. They remain under the project's
+GPL-2.0-or-later terms. Telegram account, media and UI dependencies are
+replaced by the local settings page adapter. The profile curve is extracted
+from `ProfileCollapse.swift`; `ProfileMotionDriver` and the navigation spring
+use a normal-speed duration factor in place of Display's private UIKit bridge.
+The original upstream test cases for pull, photo and motion are included with
+their module imports adapted.
+
+Debug enables `TELEGRAM_PROFILE_V2`; remove that compilation condition to
+select the existing settings page. The Release configuration keeps the old
+path. `ProfileV2Release` uses Release build settings with the experimental
+condition enabled. The native unsigned workflow's manual `profile_v2` input
+selects that configuration and a distinct artifact name; automatic runs keep
+ordinary Release. The downloaded upstream checkout and archive are research material and
+are excluded by the repository's `.gitignore`.
+
+The adapter also includes upstream `ProfileCollapse`, `ProfileHeaderLayout`,
+`ProfileSuctionShape` and `ProfileSuctionView`. Suction is opt-in: it is not
+drawn until the host supplies a reliable cutout rectangle in page coordinates.
+The photo, title and settings content share the `ProfilePageMotion` recording;
+the local photo uses a persistent UIKit blur rather than Telegram's media list.

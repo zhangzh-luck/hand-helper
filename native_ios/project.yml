@@ -1,4 +1,8 @@
 name: HandHelperNative
+configs:
+  Debug: debug
+  Release: release
+  ProfileV2Release: release
 options:
   minimumXcodeGenVersion: 2.44.1
   createIntermediateGroups: true
@@ -27,6 +31,12 @@ targets:
         CODE_SIGN_ENTITLEMENTS: HandHelperNative/HandHelperNative.entitlements
         SUPPORTS_MACCATALYST: NO
         SWIFT_OBJC_BRIDGING_HEADER: HandHelperNative/EdgeBridging.h
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG TELEGRAM_PROFILE_V2"
+        ProfileV2Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TELEGRAM_PROFILE_V2"
+          ENABLE_TESTABILITY: YES
     info:
       path: HandHelperNative/Resources/AppInfo.plist
       properties:
@@ -44,8 +54,20 @@ targets:
             CFBundleURLSchemes: [handhelper]
     dependencies:
       - target: TelegramEdgeRuntime
+      - target: TelegramProfileCoreList
       - target: HandHelperLiveActivityWidget
         embed: true
+  TelegramProfileCoreList:
+    type: library.static
+    platform: iOS
+    sources:
+      - path: TelegramProfileCoreList
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: CoreList
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhangzh.hangassistant.profile-corelist
+        DEFINES_MODULE: YES
+        SKIP_INSTALL: YES
   TelegramEdgeRuntime:
     type: library.static
     platform: iOS

@@ -2,6 +2,11 @@ name: Native SwiftUI iOS (unsigned)
 
 on:
   workflow_dispatch:
+    inputs:
+      profile_v2:
+        description: 'Build the experimental Telegram Profile V2 release IPA'
+        type: boolean
+        default: false
   push:
     paths:
       - 'native_ios/**'
@@ -18,6 +23,9 @@ jobs:
   build-and-test:
     runs-on: macos-15
     timeout-minutes: 60
+    env:
+      IPA_CONFIGURATION: ${{ inputs.profile_v2 && 'ProfileV2Release' || 'Release' }}
+      TEST_CONFIGURATION: ${{ inputs.profile_v2 && 'ProfileV2Release' || 'Debug' }}
     defaults:
       run:
         shell: bash
@@ -61,30 +69,37 @@ jobs:
           "$XCODEGEN" generate --spec project.yml
           xcodebuild -list -project HandHelperNative.xcodeproj
 
-      - name: Build iOS Simulator Debug
+      - name: Build iOS Simulator
         run: |
           xcodebuild build -project HandHelperNative.xcodeproj -scheme HandHelperNative \
-            -configuration Debug -sdk iphonesimulator \
+            -configuration "$TEST_CONFIGURATION" -sdk iphonesimulator \
             -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
             -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
 
       - name: Run XCTest
         run: |
           xcodebuild test -project HandHelperNative.xcodeproj -scheme HandHelperNative \
-            -configuration Debug \
+            -configuration "$TEST_CONFIGURATION" \
             -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
             -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
 
       - name: Build iOS Device Release
         run: |
+          settings="$(xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperNative -configuration "$IPA_CONFIGURATION")"
+          conditions="$(printf '%s\n' "$settings" | sed -n 's/^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = //p')"
+          if [[ "$IPA_CONFIGURATION" == ProfileV2Release ]]; then
+            [[ " $conditions " == *' TELEGRAM_PROFILE_V2 '* ]]
+          else
+            [[ " $conditions " != *' TELEGRAM_PROFILE_V2 '* ]]
+          fi
           xcodebuild build -project HandHelperNative.xcodeproj -scheme HandHelperNative \
-            -configuration Release -sdk iphoneos \
+            -configuration "$IPA_CONFIGURATION" -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
 
       - name: Package and verify unsigned IPA
         run: |
-          app=build/DerivedData/Build/Products/Release-iphoneos/HandHelperNative.app
+          app="build/DerivedData/Build/Products/${IPA_CONFIGURATION}-iphoneos/HandHelperNative.app"
           test -x "$app/HandHelperNative"
           test -f "$app/Assets.car"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = 'com.zhangzh.hangassistant.native.dev'
@@ -96,8 +111,8 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print NSExtension:NSExtensionPointIdentifier' "$extension/Info.plist")" = 'com.apple.widgetkit-extension'
           # Unsigned builds cannot prove the eventual signing profile grants App Groups.
           # Verify both target settings and entitlement inputs; device signing is tested separately.
-          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperNative -configuration Release | grep -F 'CODE_SIGN_ENTITLEMENTS = HandHelperNative/HandHelperNative.entitlements'
-          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperLiveActivityWidget -configuration Release | grep -F 'CODE_SIGN_ENTITLEMENTS = HandHelperLiveActivityWidget/HandHelperLiveActivityWidget.entitlements'
+          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperNative -configuration "$IPA_CONFIGURATION" | grep -F 'CODE_SIGN_ENTITLEMENTS = HandHelperNative/HandHelperNative.entitlements'
+          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperLiveActivityWidget -configuration "$IPA_CONFIGURATION" | grep -F 'CODE_SIGN_ENTITLEMENTS = HandHelperLiveActivityWidget/HandHelperLiveActivityWidget.entitlements'
           python3 -c 'import plistlib,sys; expected=["group.5e7e951f5e3f59e7.1"]; files=sys.argv[1:]; values=[plistlib.load(open(f,"rb")).get("com.apple.security.application-groups") for f in files]; print("Configured App Groups:", values); assert all(v==expected for v in values), "App Group entitlements do not match"' HandHelperNative/HandHelperNative.entitlements HandHelperLiveActivityWidget/HandHelperLiveActivityWidget.entitlements
           mkdir -p build/ipa/Payload
           /usr/bin/ditto "$app" build/ipa/Payload/HandHelperNative.app
@@ -107,6 +122,10 @@ jobs:
           /usr/bin/ditto -x -k build/HandHelperNative-unsigned.ipa build/verified
           extracted=build/verified/Payload/HandHelperNative.app
           test -x "$extracted/HandHelperNative"
+          if [[ "$IPA_CONFIGURATION" == ProfileV2Release ]]; then
+            /usr/bin/strings "$extracted/HandHelperNative" > build/verified/app-strings.txt
+            grep -F 'HANDHELPER_TELEGRAM_PROFILE_V2_ACTIVE' build/verified/app-strings.txt
+          fi
           test -f "$extracted/Assets.car"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$extracted/Info.plist")" = 'com.zhangzh.hangassistant.native.dev'
           python3 -c 'import plistlib,sys; p=plistlib.load(open(sys.argv[1],"rb")); phone=p.get("UISupportedInterfaceOrientations"); ipad=p.get("UISupportedInterfaceOrientations~ipad"); expected=["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]; print("iPhone orientations:", phone); print("iPad orientations:", ipad); assert phone == ["UIInterfaceOrientationPortrait"], "Unexpected iPhone orientations"; assert isinstance(ipad,list) and len(ipad)==len(expected) and set(ipad)==set(expected), "Unexpected iPad orientations"' "$extracted/Info.plist"
@@ -116,7 +135,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: HandHelperNative-unsigned-ipa
+          name: ${{ inputs.profile_v2 && 'HandHelperNative-ProfileV2-unsigned-ipa' || 'HandHelperNative-unsigned-ipa' }}
           path: native_ios/build/HandHelperNative-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
