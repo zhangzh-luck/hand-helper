@@ -86,6 +86,7 @@ struct TimetableImportView: View {
     @State private var pickerOwner: String?
     @State private var readingPickedFile = false
     @State private var confirmingReplacement = false
+    @State private var showingAcademicPortal = false
 
     init(state: AppState) {
         self.state = state
@@ -95,6 +96,14 @@ struct TimetableImportView: View {
 
     var body: some View {
         List {
+            Section {
+                Button { showingAcademicPortal = true } label: {
+                    Label("从教务系统导入（推荐）", systemImage: "globe")
+                }
+                .disabled(!state.canAccessPrivateData || state.visibleTimetableImport != nil)
+            } footer: {
+                Text("在学校统一门户中手动登录并进入教务系统。账号和密码不会由航的助手读取或保存。")
+            }
             Section {
                 Button {
 #if DEBUG
@@ -106,7 +115,7 @@ struct TimetableImportView: View {
                     pickerOwner = owner
                     showingImporter = true
                 } label: {
-                    Label("选择 XLS 课表文件", systemImage: "doc.badge.plus")
+                    Label("从 Excel 文件导入", systemImage: "doc.badge.plus")
                 }
                 .disabled(!state.canAccessPrivateData || model.isReading || state.visibleTimetableImport != nil)
 
@@ -130,6 +139,9 @@ struct TimetableImportView: View {
         }
         .navigationTitle("导入课表")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingAcademicPortal) {
+            AcademicPortalView(state: state)
+        }
         .sheet(isPresented: $showingImporter, onDismiss: {
 #if DEBUG
             print("[TimetableImport] UIKit picker sheet dismissed")

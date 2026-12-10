@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import delete, select
@@ -27,8 +28,8 @@ from app.security import client_ip, create_session, csrf_request_is_allowed, des
 from app.passkeys import PasskeyError, authentication_options, consume_challenge, issue_challenge, owner_for, registration_options, verify_authentication, verify_registration
 from app.life import router as life_router
 from app.grade_associations import grade_associations
-from app.services import import_grades, import_printed_timetable, period_times, plan_grade_import, rebuild_sessions, set_period_time, set_term_start_date
-from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls_document, parse_week_expression
+from app.services import import_grades, import_printed_timetable, period_times, plan_grade_import, rebuild_sessions, set_period_time, set_term_start_date, ensure_local_term, ensure_period_times
+from app.importers.academic_files import ImportParseError, RawGrade, parse_grade_file, parse_printed_timetable_xls_document, parse_printed_timetable_document, parse_week_expression
 
 def response(data=None, error: ApiError | None = None, request_id: str | None = None):
     return ApiResponse(success=error is None, data=data, error=error, request_id=request_id or str(uuid.uuid4()), server_time=datetime.utcnow())
@@ -602,6 +603,64 @@ async def timetable_week(week_start:str, db:AsyncSession=Depends(get_db)):
     course_sessions = [make_session_out(a,b,c) for a,b,c in rows]
     manual_sessions = await manual_course_sessions(db, start_date=start, end_date=end)
     return response(sorted([*course_sessions, *manual_sessions], key=lambda item: item.start_datetime))
+class PortalTimetableEntry(BaseModel):
+    index: int
+    weekday: int = Field(ge=1, le=7)
+    name: str = Field(min_length=1, max_length=256)
+    teacher: str | None = Field(default=None, max_length=256)
+    classroom: str | None = Field(default=None, max_length=256)
+    classLabel: str | None = Field(default=None, max_length=256)
+    weeks: list[int] = Field(min_length=1, max_length=60)
+    startPeriod: int = Field(ge=1, le=13)
+    endPeriod: int = Field(ge=1, le=13)
+
+
+class PortalTimetableImport(BaseModel):
+    term: str
+    week: str
+    entries: list[PortalTimetableEntry] = Field(min_length=1, max_length=500)
+    notes: list[str] = Field(default_factory=list, max_length=100)
+    startDate: date
+
+
+@app.post("/api/v1/timetable/import-portal")
+async def timetable_import_portal(payload: PortalTimetableImport, db: AsyncSession = Depends(get_db)):
+    # Reuse the printed timetable parser and importer; only structured data reaches this endpoint.
+    try:
+        if payload.week or payload.startDate.weekday() != 0:
+            raise ValueError("请选择全部周次及学期首周周一")
+        rows = [[f"学年学期：{payload.term}"], [], []]
+        for entry in payload.entries:
+            fields = [entry.name, entry.classLabel, entry.teacher, entry.classroom]
+            if any(value and ("\n" in value or "\r" in value) for value in fields):
+                raise ValueError("课程字段包含无效换行")
+            if entry.endPeriod < entry.startPeriod or any(w < 1 or w > 60 for w in entry.weeks):
+                raise ValueError("课程节次或周次无效")
+            parts = [entry.name, *([entry.classLabel] if entry.classLabel else []),
+                     *([entry.teacher] if entry.teacher else []),
+                     ",".join(map(str, sorted(set(entry.weeks)))) + "周",
+                     *([entry.classroom] if entry.classroom else []),
+                     f"[{entry.startPeriod}-{entry.endPeriod}]节"]
+            row = [""] * 8
+            row[entry.weekday] = "\n".join(parts)
+            rows.append(row)
+        if any(len(note) > 1000 or ";" in note or "；" in note for note in payload.notes):
+            raise ValueError("备注内容无效")
+        rows.append(["备注", "；".join(payload.notes)])
+        term_id, courses, notes = parse_printed_timetable_document(rows)
+        await ensure_period_times(db)
+        term = await ensure_local_term(db, term_id)
+        if term.start_date and term.start_date != payload.startDate:
+            raise ValueError("所选首周日期与已有学期配置不一致")
+        term.start_date = payload.startDate
+        imported, generated = await import_printed_timetable(db, term_id, courses, notes)
+    except (ImportParseError, ValueError) as exc:
+        await db.rollback()
+        raise HTTPException(422, str(exc))
+    return response({"term_id": term_id, "courses_imported": imported,
+                     "sessions_generated": generated, "ignored_notes": False})
+
+
 @app.post("/api/v1/timetable/import-file")
 async def timetable_import_file(request: Request, file: UploadFile, term_id: str | None = None, db: AsyncSession = Depends(get_db)):
     if not (file.filename or "").lower().endswith(".xls"):

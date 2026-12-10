@@ -115,9 +115,21 @@ async def import_printed_timetable(db: AsyncSession, source_term_id: str, raw_co
                 course = legacy
                 course.source_course_id = raw.source_course_id
             if course is None:
-                ambiguous = [rule for rule in rules if rule.weekday == raw.weekday and rule.start_period == raw.start_period and rule.end_period == raw.end_period and rule.week_expression == raw.week_expression and any(c.id == rule.course_id and c.course_name == raw.course_name for c in existing)]
-                if ambiguous:
-                    raise ValueError("课表存在可能重复的历史排课，请先核对")
+                # Excel and the portal may spell the same set of weeks differently.
+                # Match a complete rule and all available course metadata, not just
+                # the course name, so distinct arrangements remain distinct.
+                candidates = [c for rule in rules for c in existing
+                              if c.id == rule.course_id and c.course_name == raw.course_name
+                              and rule.weekday == raw.weekday and rule.start_period == raw.start_period
+                              and rule.end_period == raw.end_period
+                              and parse_week_expression(rule.week_expression) == parse_week_expression(raw.week_expression)]
+                if candidates:
+                    exact = [c for c in candidates if (c.teacher, c.classroom, c.class_label) ==
+                             (raw.teacher, raw.classroom, raw.class_label)]
+                    if len(candidates) != 1 or len(exact) != 1:
+                        raise ValueError("课表存在可能重复的历史排课，请先核对")
+                    course = exact[0]
+            if course is None:
                 course = Course(source_course_id=raw.source_course_id, course_code=raw.course_code, course_name=raw.course_name, teacher=raw.teacher, credits=raw.credits, classroom=raw.classroom, campus=raw.campus, term_id=term.id)
                 db.add(course)
                 await db.flush()
