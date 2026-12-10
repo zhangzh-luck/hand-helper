@@ -33,3 +33,19 @@ BOOL TGEInstallBlur(CALayer *layer, CGFloat radius, CGImageRef mask, BOOL modern
         return YES;
     } @catch (NSException *exception) { return NO; }
 }
+
+// Telegram's in-place content blur uses Core Animation's gaussianBlur filter.
+// A failed private configuration is discarded and never blocks the control.
+BOOL TGESetContentBlur(CALayer *layer, CGFloat radius) {
+    @try {
+        if (radius <= 0.001) { [layer setValue:nil forKey:@"filters"]; return YES; }
+        Class cls = NSClassFromString(@"CAFilter");
+        SEL selector = NSSelectorFromString(@"filterWithName:");
+        if (!cls || ![cls respondsToSelector:selector]) return NO;
+        id filter = ((id (*)(id, SEL, id))objc_msgSend)(cls, selector, @"gaussianBlur");
+        if (!filter) return NO;
+        [filter setValue:@(radius) forKey:@"inputRadius"];
+        [layer setValue:@[filter] forKey:@"filters"];
+        return YES;
+    } @catch (NSException *exception) { return NO; }
+}

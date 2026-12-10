@@ -101,6 +101,7 @@ final class SettingsNavigationBackground: UIView {
 @MainActor
 final class SettingsPageNavigationBar: UIView {
     let contentController: UIHostingController<SettingsPageBarContent>
+    private let glassRow: SettingsGlassNavigationRow
     private let backdrop = SettingsNavigationBackground()
     private(set) var isLoaned = false
     private var edgeInteraction: UIInteraction?
@@ -110,7 +111,9 @@ final class SettingsPageNavigationBar: UIView {
     var onRootBlurAvailabilityChanged: ((Bool) -> Void)?
 
     init(item: SettingsPageNavigationItem) {
-        contentController = UIHostingController(rootView: SettingsPageBarContent(item: item))
+        let row = SettingsGlassNavigationRow()
+        glassRow = row
+        contentController = UIHostingController(rootView: SettingsPageBarContent(row: row, item: item))
         desiredBackgroundColor = item.backgroundColor
         super.init(frame: .zero)
         backgroundColor = .clear
@@ -153,7 +156,7 @@ final class SettingsPageNavigationBar: UIView {
     }
 
     func update(item: SettingsPageNavigationItem) {
-        contentController.rootView = SettingsPageBarContent(item: item)
+        contentController.rootView = SettingsPageBarContent(row: glassRow, item: item)
         if !rootManaged {
             desiredBackgroundColor = item.backgroundColor
             if !isLoaned { backdrop.color = item.backgroundColor }
@@ -187,6 +190,7 @@ final class SettingsPageNavigationBar: UIView {
 
     func takeContent() -> UIView? {
         guard !isLoaned, contentController.view.superview === self else { return nil }
+        glassRow.prepareForPageTransition()
         isLoaned = true
         backdrop.isHidden = true
         return contentController.view
@@ -205,55 +209,6 @@ final class SettingsPageNavigationBar: UIView {
     }
 
     var transitionBackgroundColor: UIColor { desiredBackgroundColor }
-}
-
-struct SettingsPageBarContent: View {
-    let item: SettingsPageNavigationItem
-    private let buttonHeight: CGFloat = 44
-    var body: some View {
-        ZStack {
-            Text(item.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 90)
-            HStack {
-                HStack(spacing: 12) { actions(item.leading) }
-                Spacer(minLength: 0)
-                HStack(spacing: 12) { actions(item.trailing) }
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 60)
-    }
-
-    @ViewBuilder private func actions(_ actions: [SettingsPageNavigationItem.Action]) -> some View {
-        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-            if #available(iOS 26.0, *) {
-                if action.prominent {
-                    Button(action: action.perform) { actionLabel(action) }
-                        .buttonStyle(.glassProminent).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
-                        .controlSize(.large).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .tint(Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 166/255, green: 154/255, blue: 242/255, alpha: 1) : UIColor(red: 112/255, green: 101/255, blue: 196/255, alpha: 1) }))
-                        .disabled(!action.enabled).accessibilityLabel(action.title)
-                } else {
-                    Button(action: action.perform) { actionLabel(action) }
-                        .buttonStyle(.glass).buttonBorderShape(action.systemImage.isEmpty ? .capsule : .circle)
-                        .controlSize(.large).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        .disabled(!action.enabled).accessibilityLabel(action.title)
-                }
-            } else {
-                Button(action: action.perform) { actionLabel(action).frame(minWidth: 44, minHeight: 44) }
-                    .buttonStyle(.plain).disabled(!action.enabled).accessibilityLabel(action.title)
-            }
-        }
-    }
-
-    @ViewBuilder private func actionLabel(_ action: SettingsPageNavigationItem.Action) -> some View {
-        if action.systemImage.isEmpty {
-            Text(action.title)
-        } else {
-            Image(systemName: action.systemImage).font(.system(size: 19, weight: .semibold))
-        }
-    }
 }
 
 /// A normal SwiftUI page hosted with an app-owned bar; modal content remains independent.
