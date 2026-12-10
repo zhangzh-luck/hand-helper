@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+/// Settings V2 positions the avatar's top ten points above the bar row center.
+enum SettingsAvatarHeaderLayout {
+    static let avatarSide: CGFloat = 112
+    static func avatarTop(barHeight: CGFloat) -> CGFloat { max(0, barHeight / 2 - 10) }
+}
+
 enum AccountAvatarSnap {
     enum Feedback { case expand, collapse }
     static let expandThreshold: CGFloat = 0.35
@@ -51,6 +57,7 @@ struct AccountPullAvatarPage: View {
     private let isEditing: Bool
     private let authenticationRevision: Int
     private let isActive: Bool
+    private let rootBarHeight: CGFloat?
 
     @State private var progress: CGFloat = 0
     @State private var startProgress: CGFloat = 0
@@ -80,10 +87,11 @@ struct AccountPullAvatarPage: View {
         self.isEditing = false
         self.authenticationRevision = 0
         self.isActive = true
+        self.rootBarHeight = nil
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
-    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, authenticationRevision: Int = 0, isActive: Bool = true, @ViewBuilder content: () -> Content) {
+    init<Content: View>(profile: LocalProfile, isEditing: Bool = false, authenticationRevision: Int = 0, isActive: Bool = true, rootBarHeight: CGFloat? = nil, @ViewBuilder content: () -> Content) {
         self.profile = profile
         self.profileError = nil
         self.logoutDisabled = false
@@ -94,6 +102,7 @@ struct AccountPullAvatarPage: View {
         self.isEditing = isEditing
         self.authenticationRevision = authenticationRevision
         self.isActive = isActive
+        self.rootBarHeight = rootBarHeight
         _avatarImage = State(initialValue: profile.avatarData.flatMap(UIImage.init(data:)))
     }
 
@@ -102,6 +111,7 @@ struct AccountPullAvatarPage: View {
             GeometryReader { viewport in
                 AccountNativeScroll(profile: profile, authenticationRevision: authenticationRevision, editing: isEditing,
                                     topInset: max(0, viewport.frame(in: .global).minY),
+                                    avatarTop: rootBarHeight.map(SettingsAvatarHeaderLayout.avatarTop(barHeight:)) ?? 32,
                                     navigationBar: settingsNavigator?.usesCustomNavigation == true ? settingsNavigator?.rootBar : nil,
                                     isActive: isActive,
                                     content: settingsContent) { nativePhotoIsExpanded = $0 }

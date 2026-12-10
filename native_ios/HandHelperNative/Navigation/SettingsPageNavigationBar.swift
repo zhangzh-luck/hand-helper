@@ -134,9 +134,9 @@ final class SettingsPageNavigationBar: UIView {
     func backgroundFrame(in coordinateView: UIView) -> CGRect {
         let windowTop = window.map { convert($0.bounds, from: $0).minY } ?? 0
         let top = min(0, windowTop) - SettingsNavigationBackground.topExtension
-        // The settings root scroll viewport begins at the bottom of this bar.
-        // Its avatar must not sit underneath the ordinary destination extension.
-        let bottom = bounds.maxY + (rootManaged ? 0 : SettingsNavigationBackground.bottomExtension)
+        // The root avatar shares the bar's coordinate space; fade before its rest frame.
+        let bottom = rootManaged ? SettingsAvatarHeaderLayout.avatarTop(barHeight: bounds.height)
+                                 : bounds.maxY + SettingsNavigationBackground.bottomExtension
         return convert(CGRect(x: bounds.minX, y: top, width: bounds.width,
                               height: max(0, bottom - top)), to: coordinateView)
     }
@@ -269,6 +269,7 @@ final class SettingsRootBarController: UIViewController {
     private let bar: SettingsPageNavigationBar
     init(bar: SettingsPageNavigationBar) { self.bar = bar; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("Use init(bar:)") }
+    override func loadView() { view = SettingsRootBarHitView() }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
@@ -277,4 +278,17 @@ final class SettingsRootBarController: UIViewController {
         bar.contentController.didMove(toParent: self)
     }
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); bar.frame = view.bounds }
+}
+
+/// Only controls in the overlaid bar consume touches; the avatar remains tappable.
+private final class SettingsRootBarHitView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        var candidate: UIView? = hit
+        while let view = candidate, view !== self {
+            if view is UIControl { return hit }
+            candidate = view.superview
+        }
+        return nil
+    }
 }

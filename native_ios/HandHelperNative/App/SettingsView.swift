@@ -77,7 +77,8 @@ struct SettingsView: View {
             if #available(iOS 18.0, *), !reduceMotion, state.currentProfile.avatarData != nil {
                 AccountPullAvatarPage(profile: editDraft ?? state.currentProfile, isEditing: isEditing,
                                       authenticationRevision: state.authenticationRevision,
-                                      isActive: state.selectedTab == .settings && scenePhase == .active) { activeContent }
+                                      isActive: state.selectedTab == .settings && scenePhase == .active,
+                                      rootBarHeight: navigator?.usesCustomNavigation == true ? rootBarHeight : nil) { activeContent }
             } else {
                 ScrollViewReader { proxy in
                 ScrollView {
@@ -99,7 +100,7 @@ struct SettingsView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(navigator?.usesCustomNavigation == true ? .hidden : .visible, for: .navigationBar)
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .overlay(alignment: .top) {
             if let navigator, navigator.usesCustomNavigation {
                 SettingsRootBarHost(bar: navigator.rootBar, item: rootNavigationItem)
                     .frame(height: rootBarHeight)
@@ -167,7 +168,7 @@ struct SettingsView: View {
                     .transition(.opacity)
             }
         }
-        .padding(.top, 32)
+        .padding(.top, navigator?.usesCustomNavigation == true ? SettingsAvatarHeaderLayout.avatarTop(barHeight: rootBarHeight) : 32)
         .modifier(SettingsRowFrameProbe(name: "个人资料头部"))
     }
 

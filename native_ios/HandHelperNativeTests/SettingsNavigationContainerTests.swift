@@ -18,7 +18,7 @@ final class SettingsNavigationContainerTests: XCTestCase {
         }
     }
 
-    func testRootBackgroundEndsAtScrollViewportAndPreservesWindowCoverage() {
+    func testRootBackgroundEndsAtRestAvatarAndPreservesWindowCoverage() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let bar = SettingsPageNavigationBar(item: SettingsPageNavigationItem(title: ""))
         window.addSubview(bar)
@@ -26,7 +26,13 @@ final class SettingsNavigationContainerTests: XCTestCase {
         bar.updateRootBackdrop(progress: 0, editing: false, offset: 0, active: true)
         let frame = bar.backgroundFrame(in: window)
         XCTAssertEqual(frame.minY, -SettingsNavigationBackground.topExtension, accuracy: 0.001)
-        XCTAssertEqual(frame.maxY, bar.frame.maxY, accuracy: 0.001)
+        XCTAssertEqual(frame.maxY, bar.frame.minY + SettingsAvatarHeaderLayout.avatarTop(barHeight: bar.bounds.height), accuracy: 0.001)
+    }
+
+    func testSettingsAvatarPositionFollowsBarCenter() {
+        XCTAssertEqual(SettingsAvatarHeaderLayout.avatarTop(barHeight: 60), 20, accuracy: 0.001)
+        XCTAssertEqual(SettingsAvatarHeaderLayout.avatarTop(barHeight: 80), 30, accuracy: 0.001)
+        XCTAssertEqual(SettingsAvatarHeaderLayout.avatarSide, 112, accuracy: 0.001)
     }
 
     func testSharedBackdropCanEndAtScrollViewport() {

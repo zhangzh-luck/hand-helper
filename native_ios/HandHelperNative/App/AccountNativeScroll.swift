@@ -48,6 +48,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     let authenticationRevision: Int
     let editing: Bool
     let topInset: CGFloat
+    let avatarTop: CGFloat
     let navigationBar: SettingsPageNavigationBar?
     let isActive: Bool
     let content: AnyView
@@ -58,7 +59,7 @@ struct AccountNativeScroll: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AccountNativeScrollController, context: Context) {
-        controller.update(profile: profile, authenticationRevision: authenticationRevision, editing: editing, topInset: topInset, content: content,
+        controller.update(profile: profile, authenticationRevision: authenticationRevision, editing: editing, topInset: topInset, avatarTop: avatarTop, content: content,
                           onCoverChanged: onCoverChanged)
         navigationBar?.associateScrollView(controller.navigationScrollView)
         controller.updateNavigationBackdrop(navigationBar, active: isActive)
@@ -81,6 +82,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
     private let blurQueue = DispatchQueue(label: "com.handhelper.avatar.blur", qos: .userInitiated)
     private var isProfileEditing = false
     private var topInset: CGFloat = 0
+    private var avatarTop: CGFloat = 32
     private var ownsDrag = false
     private var applyingOffset = false
     private var updatingDrag = false
@@ -138,7 +140,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         }
     }
 
-    func update(profile: LocalProfile, authenticationRevision: Int, editing: Bool, topInset: CGFloat, content: AnyView,
+    func update(profile: LocalProfile, authenticationRevision: Int, editing: Bool, topInset: CGFloat, avatarTop: CGFloat, content: AnyView,
                 onCoverChanged: @escaping (Bool) -> Void) {
         loadViewIfNeeded()
         let imageChanged = self.profile.avatarData != profile.avatarData ||
@@ -156,6 +158,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         isProfileEditing = editing
         if !editing { scroll.contentInset.bottom = 0; scroll.verticalScrollIndicatorInsets.bottom = 0 }
         self.topInset = topInset
+        self.avatarTop = avatarTop
         self.onCoverChanged = onCoverChanged
         self.content.rootView = content
         updateHeader()
@@ -186,7 +189,7 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
 
     private func updateHeader() {
         header.rootView = AnyView(AccountNativeAvatarHeader(motion: motion, image: image, blurredImage: blurredImage,
-            name: profile.resolvedDisplayName, editing: isProfileEditing, topInset: topInset))
+            name: profile.resolvedDisplayName, editing: isProfileEditing, topInset: topInset, avatarTop: avatarTop))
     }
 
     private func invalidateBlur() {
@@ -223,7 +226,8 @@ final class AccountNativeScrollController: UIViewController, UIScrollViewDelegat
         let rect = (profile.resolvedDisplayName as NSString).boundingRect(
             with: CGSize(width: max(1, width - 64), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
-        let defaultHeight = isProfileEditing ? 144 : 160 + max(28, ceil(rect.height))
+        let avatarBottom = avatarTop + SettingsAvatarHeaderLayout.avatarSide
+        let defaultHeight = isProfileEditing ? avatarBottom : avatarBottom + 16 + max(28, ceil(rect.height))
         let expandedHeight = max(defaultHeight, width - topInset)
         let headerHeight = defaultHeight + (expandedHeight - defaultHeight) * motion.progress
         let spacing = isProfileEditing ? 14 : 40 - 16 * motion.progress
@@ -352,6 +356,7 @@ private struct AccountNativeAvatarHeader: View {
     let name: String
     let editing: Bool
     let topInset: CGFloat
+    let avatarTop: CGFloat
     @State private var titleSize: CGSize = .zero
 
     var body: some View {
@@ -359,9 +364,9 @@ private struct AccountNativeAvatarHeader: View {
             let width = geometry.size.width
             let progress = motion.progress
             let side = 112 + (width - 112) * progress + motion.stretch * 0.15
-            let imageY = 88 * (1 - progress) + (width / 2 - topInset) * progress + motion.stretch * 0.6
+            let imageY = (avatarTop + SettingsAvatarHeaderLayout.avatarSide / 2) * (1 - progress) + (width / 2 - topInset) * progress + motion.stretch * 0.6
             let nameX = width / 2 * (1 - progress) + (16 + titleSize.width / 2) * progress
-            let defaultNameY = 160 + max(titleSize.height, 28) / 2
+            let defaultNameY = avatarTop + SettingsAvatarHeaderLayout.avatarSide + 16 + max(titleSize.height, 28) / 2
             let expandedNameY = width - topInset - 18 - max(titleSize.height, 28) / 2
             ZStack(alignment: .topLeading) {
                 Button { motion.expandFromTap() } label: {
