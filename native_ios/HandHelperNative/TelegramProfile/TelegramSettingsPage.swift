@@ -104,7 +104,7 @@ final class TelegramSettingsController: UIViewController {
     private var lastRaw: CGFloat = 0
     private var didDragSinceTouchDown = false
     private var expanded = false
-    private var editing = false
+    private var isEditingProfile = false
     private var active = true
     private var visible = false
     private var imageData: Data?
@@ -205,8 +205,8 @@ final class TelegramSettingsController: UIViewController {
             photo.setImage(image)
         }
         contentHost.rootView = content
-        if editing != self.editing {
-            self.editing = editing
+        if editing != self.isEditingProfile {
+            self.isEditingProfile = editing
             if editing { setExpanded(false, animated: false); scroller.setOffset(0) }
         }
         let becameInactive = self.active && !active
@@ -235,7 +235,7 @@ final class TelegramSettingsController: UIViewController {
         titleLabel.bounds = CGRect(x: 0, y: 0, width: max(0, width - 64), height: 40)
         photoTitleLabel.bounds = titleLabel.bounds
         titleLineLabel.bounds = titleLabel.bounds
-        let bodyY = top + (editing ? 0 : 40) + (editing ? 14 : 40)
+        let bodyY = top + (isEditingProfile ? 0 : 40) + (isEditingProfile ? 14 : 40)
         let size = contentHost.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
         contentHeight = max(size.height, 1)
         contentContainer.frame = CGRect(x: x, y: bodyY, width: width, height: contentHeight)
@@ -268,7 +268,7 @@ final class TelegramSettingsController: UIViewController {
     }
 
     @objc private func keyboardChanged(_ notification: Notification) {
-        guard editing, let window = view.window,
+        guard isEditingProfile, let window = view.window,
               notification.name != UIResponder.keyboardWillHideNotification,
               let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
             scroller.bottomInset = 0
@@ -281,8 +281,8 @@ final class TelegramSettingsController: UIViewController {
     private func beginDrag() {
         didDragSinceTouchDown = true
         pageMotion.endBake()
-        scroller.bouncesAtTop = editing
-        if !editing && hasImage {
+        scroller.bouncesAtTop = isEditingProfile
+        if !isEditingProfile && hasImage {
             let start = expanded ? min(scroller.offset, 0) : scroller.offset
             pull = ProfilePull(startOffset: start, maxOffset: scroller.maxOffset)
             lastRaw = pull?.raw(forOffset: start) ?? start
@@ -316,7 +316,7 @@ final class TelegramSettingsController: UIViewController {
     /// Upstream's caught-flight rule: a touch that stops a settle without dragging lets it finish.
     private func resumeCaughtSettle() {
         guard !didDragSinceTouchDown, pull == nil, !scroller.isDragging, !scroller.isMoving,
-              !editing, hasImage, let input = collapseInput(scroll: 0) else { return }
+              !isEditingProfile, hasImage, let input = collapseInput(scroll: 0) else { return }
         let stops = profileCollapse(input)
         let offset = scroller.offset
         if case let .settle(target) = profileScrollSnap(offset: offset, velocity: 0, proposedTarget: offset,
@@ -332,7 +332,7 @@ final class TelegramSettingsController: UIViewController {
         let stops = geometry.map(profileCollapse)
         let result = profilePageRelease(offset: state.offset, velocity: state.velocity, projectedRest: state.projectedRest,
                                         maxOffset: scroller.maxOffset, isHeld: held, isPhotoExpanded: expanded,
-                                        snaps: !editing && hasImage && stops != nil,
+                                        snaps: !isEditingProfile && hasImage && stops != nil,
                                         collapsedScroll: stops?.collapsedScroll ?? 0,
                                         hiddenScroll: stops?.hiddenScroll ?? 0, pinnedOffset: nil)
         if var current = pull {
@@ -361,7 +361,7 @@ final class TelegramSettingsController: UIViewController {
     @objc private func photoTapped() { setExpanded(!expanded, animated: true) }
 
     private func setExpanded(_ value: Bool, animated: Bool) {
-        guard !value || (!editing && hasImage && scroller.offset <= 0.5 && profilePhotoExpansionFits(containerSize: view.bounds.size, bandWidth: min(view.bounds.width, 600))) else { return }
+        guard !value || (!isEditingProfile && hasImage && scroller.offset <= 0.5 && profilePhotoExpansionFits(containerSize: view.bounds.size, bandWidth: min(view.bounds.width, 600))) else { return }
         guard value != expanded || (!animated && motion.value(.expand) != 0) else { return }
         expanded = value
         if animated {
@@ -401,7 +401,7 @@ final class TelegramSettingsController: UIViewController {
         writer.boundsOriginY(contentContainer, -pose.contentShift)
         writer.event { [weak self] in
             guard let self else { return }
-            self.navigationBar?.updateRootBackdrop(progress: max(0, min(1, state.expand)), editing: self.editing,
+            self.navigationBar?.updateRootBackdrop(progress: max(0, min(1, state.expand)), editing: self.isEditingProfile,
                                                    offset: state.offset, active: self.active)
         }
     }

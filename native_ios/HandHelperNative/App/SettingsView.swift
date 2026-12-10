@@ -33,6 +33,22 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        lifecyclePage
+        .alert("退出当前账号？", isPresented: $showLogout) {
+            Button("取消", role: .cancel) {}
+            Button("退出登录", role: .destructive) {
+                guard !logoutRequested,
+                      (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
+                logoutRequested = true
+                Task { await state.logout() }
+            }
+        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
+        .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
+        .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
+        .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
+    }
+
+    private var lifecyclePage: some View {
         settingsPage
         .sheet(item: $avatarRoute) { route in
             AccountAvatarEditor(state: state, route: route) { avatar, source, crop in
@@ -60,18 +76,6 @@ struct SettingsView: View {
         .onDisappear {
             if avatarRoute == nil && isEditing { endEditing() }
         }
-        .alert("退出当前账号？", isPresented: $showLogout) {
-            Button("取消", role: .cancel) {}
-            Button("退出登录", role: .destructive) {
-                guard !logoutRequested,
-                      (try? state.requireCurrentAccount(revision: state.authenticationRevision)) != nil else { return }
-                logoutRequested = true
-                Task { await state.logout() }
-            }
-        } message: { Text("本机已保存的个人资料会保留，重新验证同一账号后可继续使用。") }
-        .task { avatarImageCache.update(data: state.currentProfile.avatarData) }
-        .onChange(of: state.currentProfile.avatarData) { _, data in avatarImageCache.update(data: data) }
-        .onChange(of: editDraft?.avatarData) { _, data in editorAvatarCache.update(data: data) }
     }
 
     private var settingsPage: some View {
