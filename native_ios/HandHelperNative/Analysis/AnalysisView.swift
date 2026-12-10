@@ -150,10 +150,14 @@ struct AnalysisView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 32)
                 }
+                // Allow content to pass behind the page-owned top backdrop as it
+                // scrolls beyond the viewport, instead of clipping at its edge.
+                .scrollClipDisabled()
                 .modifier(AnalysisTopScrollEdge(customActive: customTopEdgeAvailable && state.selectedTab == .analysis))
                 .overlay(alignment: .top) {
                     SharedTopEdgeEffect(active: state.selectedTab == .analysis && presentedGrade == nil && !historyOpen && reportRoute == nil && scenePhase == .active,
-                                        color: UIColor.systemGroupedBackground.withAlphaComponent(0.85)) { available in
+                                        color: UIColor.systemGroupedBackground.withAlphaComponent(0.85),
+                                        belowAnchor: 0) { available in
                         customTopEdgeAvailable = available
                     }
                     .frame(height: 0).allowsHitTesting(false).accessibilityHidden(true)

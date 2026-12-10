@@ -18,6 +18,32 @@ final class SettingsNavigationContainerTests: XCTestCase {
         }
     }
 
+    func testRootBackgroundEndsAtScrollViewportAndPreservesWindowCoverage() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let bar = SettingsPageNavigationBar(item: SettingsPageNavigationItem(title: ""))
+        window.addSubview(bar)
+        bar.frame = CGRect(x: 0, y: 59, width: 390, height: 60)
+        bar.updateRootBackdrop(progress: 0, editing: false, offset: 0, active: true)
+        let frame = bar.backgroundFrame(in: window)
+        XCTAssertEqual(frame.minY, -SettingsNavigationBackground.topExtension, accuracy: 0.001)
+        XCTAssertEqual(frame.maxY, bar.frame.maxY, accuracy: 0.001)
+    }
+
+    func testSharedBackdropCanEndAtScrollViewport() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let host = SharedTopEdgeHost(frame: CGRect(x: 0, y: 119, width: 390, height: 0))
+        window.addSubview(host)
+        host.update(active: true, color: .systemBackground, belowAnchor: 0, onAvailability: nil)
+        host.layoutIfNeeded()
+        let backdrop = host.subviews.first { $0 is SettingsNavigationBackground }
+        XCTAssertNotNil(backdrop)
+        if let backdrop {
+            let frame = backdrop.convert(backdrop.bounds, to: window)
+            XCTAssertEqual(frame.minY, -SettingsNavigationBackground.topExtension, accuracy: 0.001)
+            XCTAssertEqual(frame.maxY, host.frame.minY, accuracy: 0.001)
+        }
+    }
+
     func testNavigationBackgroundFallsBackWhenPrivateBlurDisabled() {
         let oldValue = SettingsNavigationBackground.privateBlurEnabled
         defer { SettingsNavigationBackground.privateBlurEnabled = oldValue }

@@ -134,7 +134,9 @@ final class SettingsPageNavigationBar: UIView {
     func backgroundFrame(in coordinateView: UIView) -> CGRect {
         let windowTop = window.map { convert($0.bounds, from: $0).minY } ?? 0
         let top = min(0, windowTop) - SettingsNavigationBackground.topExtension
-        let bottom = bounds.maxY + SettingsNavigationBackground.bottomExtension
+        // The settings root scroll viewport begins at the bottom of this bar.
+        // Its avatar must not sit underneath the ordinary destination extension.
+        let bottom = bounds.maxY + (rootManaged ? 0 : SettingsNavigationBackground.bottomExtension)
         return convert(CGRect(x: bounds.minX, y: top, width: bounds.width,
                               height: max(0, bottom - top)), to: coordinateView)
     }
@@ -165,6 +167,7 @@ final class SettingsPageNavigationBar: UIView {
 
     /// Root settings uses the existing bar background, shared with navigation transitions.
     func updateRootBackdrop(progress: CGFloat, editing: Bool, offset: CGFloat, active: Bool) {
+        if !rootManaged { setNeedsLayout() }
         rootManaged = true
         let amount = editing ? min(1, max(0, offset / 20)) : 1 - min(1, max(0, progress))
         backdrop.active = active
