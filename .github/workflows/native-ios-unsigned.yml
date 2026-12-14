@@ -46,12 +46,14 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list devices available
 
-      - name: Cache pinned XcodeGen binary
+      - name: Cache pinned XcodeGen and settings
         id: xcodegen-cache
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
-          path: native_ios/.tools/bin/xcodegen
-          key: xcodegen-macos-15-${{ runner.arch }}-xcode-26.1.1-${{ env.XCODEGEN_REVISION }}
+          path: |
+            native_ios/.tools/bin/xcodegen
+            native_ios/.tools/share/xcodegen/SettingPresets
+          key: xcodegen-with-presets-macos-15-${{ runner.arch }}-xcode-26.1.1-${{ env.XCODEGEN_REVISION }}
 
       - name: Install pinned XcodeGen
         if: steps.xcodegen-cache.outputs.cache-hit != 'true'
@@ -67,13 +69,16 @@ jobs:
           git -C .tools/XcodeGen checkout --quiet --detach "refs/tags/$XCODEGEN_VERSION"
           test "$(git -C .tools/XcodeGen rev-parse HEAD)" = "$XCODEGEN_REVISION"
           swift build --package-path .tools/XcodeGen --configuration release
-          mkdir -p .tools/bin
+          mkdir -p .tools/bin .tools/share/xcodegen
+          cp -R .tools/XcodeGen/SettingPresets .tools/share/xcodegen/SettingPresets
           install -m 755 .tools/XcodeGen/.build/release/xcodegen .tools/bin/xcodegen
 
       - name: Generate Xcode project
         run: |
+          test -s .tools/share/xcodegen/SettingPresets/base.yml
           .tools/bin/xcodegen --version | grep -F "$XCODEGEN_VERSION"
           .tools/bin/xcodegen generate --spec project.yml
+          xcodebuild -showBuildSettings -project HandHelperNative.xcodeproj -target HandHelperNative -configuration "$TEST_CONFIGURATION" -sdk iphonesimulator | grep -F 'FULL_PRODUCT_NAME = HandHelperNative.app'
           xcodebuild -list -project HandHelperNative.xcodeproj
 
       - name: Build simulator and run all XCTest cases
@@ -82,16 +87,10 @@ jobs:
           if [[ "$TEST_CONFIGURATION" == ProfileV2Release ]]; then
             test_flags+=('OTHER_SWIFT_FLAGS=$(inherited) -D SETTINGS_LAYOUT_TESTING')
           fi
-          simulator_args=(
-            -project HandHelperNative.xcodeproj -scheme HandHelperNative
-            -configuration "$TEST_CONFIGURATION" -sdk iphonesimulator
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1'
-            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
-            "${test_flags[@]}"
-          )
-          # Prepare the host with identical flags so XCTest can reuse its products.
-          xcodebuild build "${simulator_args[@]}"
-          xcodebuild test "${simulator_args[@]}"
+          xcodebuild test -project HandHelperNative.xcodeproj -scheme HandHelperNative \
+            -configuration "$TEST_CONFIGURATION" \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
+            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO "${test_flags[@]}"
 
       - name: Build iOS Device Release
         run: |
