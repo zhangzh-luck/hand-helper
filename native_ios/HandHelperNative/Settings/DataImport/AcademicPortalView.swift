@@ -1,6 +1,35 @@
 import SwiftUI
 import WebKit
 
+enum PortalLoadFailure {
+    static func describe(_ error: NSError, fallback: URL?, committed: Bool) -> String? {
+        let reason: String
+        if error.domain == NSURLErrorDomain {
+            switch error.code {
+            case NSURLErrorCancelled: return nil
+            case NSURLErrorTimedOut: reason = "连接超时。请切换网络后重试。"
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed: reason = "无法解析学校网站域名，请检查网络或 DNS。"
+            case NSURLErrorCannotConnectToHost: reason = "无法连接学校服务器，请换用其他网络重试。"
+            case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost: reason = "网络连接已断开。"
+            case NSURLErrorHTTPTooManyRedirects: reason = "登录跳转次数过多，请关闭导入后重新登录。"
+            case NSURLErrorAppTransportSecurityRequiresSecureConnection: reason = "系统阻止了不安全的网页连接。"
+            case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateNotYetValid,
+                 NSURLErrorServerCertificateHasUnknownRoot: reason = "无法验证安全连接，请检查系统日期或联系学校。"
+            default: reason = "网络请求失败。"
+            }
+        } else {
+            reason = "浏览器无法加载此页面。"
+        }
+        // SSO URLs and localized errors can contain tickets. Show only the host and code.
+        let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            ?? (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { URL(string: $0) }
+        let host = failed?.host ?? fallback?.host ?? "未知站点"
+        let stage = committed ? "加载中断" : "打开失败"
+        return "\(host) · \(stage)（\(error.code)）\n\(reason)\n也可返回使用 Excel 导入。"
+    }
+}
+
 struct AcademicTimetableEntry: Codable, Identifiable {
     var id: Int { index }
     let index: Int
@@ -34,6 +63,8 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
     private let store: WKWebsiteDataStore
     private var windows: [WKWebView] = []
     private var invalidated = false
+    private var generation = 0
+    private static let portal = URL(string: "https://portal.ynnu.edu.cn/")!
 
     override init() {
         let store = WKWebsiteDataStore.nonPersistent()
@@ -43,7 +74,7 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         current = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         attach(current)
-        current.load(URLRequest(url: URL(string: "https://portal.ynnu.edu.cn/")!))
+        openPortal()
     }
 
     private func attach(_ webView: WKWebView) {
@@ -58,7 +89,24 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         else if windows.count > 1 { closeCurrentWindow() }
     }
 
-    func reload() { current.reload() }
+    func openPortal() {
+        guard !invalidated else { return }
+        while windows.count > 1 { detachLastWindow() }
+        current = windows[0]
+        current.stopLoading()
+        updateState()
+        loading = true
+        current.load(URLRequest(url: Self.portal, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30))
+    }
+
+    func reload() {
+        guard !invalidated else { return }
+        if current.backForwardList.currentItem == nil || current.url?.absoluteString == "about:blank" {
+            if windows.count > 1 { closeCurrentWindow() } else { openPortal() }
+        } else {
+            current.reload()
+        }
+    }
 
     func readTimetable() {
         guard !invalidated, isTimetable, let url = current.url,
@@ -143,9 +191,11 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         return JSON.stringify({term: term.value, week: week.value, entries, notes});
         """
         let webView = current
+        let revision = generation
         webView.callAsyncJavaScript(source, arguments: [:], in: nil, in: .page) { [weak self, weak webView] result in
             Task { @MainActor in
-                guard let self, let webView, !self.invalidated, webView === self.current, webView.url == url else { return }
+                guard let self, let webView, !self.invalidated, self.generation == revision,
+                      webView === self.current, webView.url == url else { return }
                 switch result {
                 case let .success(value):
                     guard let json = value as? String, let data = json.data(using: .utf8),
@@ -180,16 +230,23 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
 
     private func closeCurrentWindow() {
         guard windows.count > 1 else { return }
+        detachLastWindow()
+        current = windows[windows.count - 1]
+        updateState()
+        if !current.isLoading { inspectPage(current) }
+    }
+
+    private func detachLastWindow() {
         let closing = windows.removeLast()
         closing.stopLoading()
         closing.navigationDelegate = nil
         closing.uiDelegate = nil
         closing.removeFromSuperview()
-        current = windows[windows.count - 1]
-        updateState()
     }
 
     private func updateState() {
+        generation += 1
+        hasTeachingSession = false
         canGoBack = current.canGoBack || windows.count > 1
         loading = current.isLoading
         isTimetable = false
@@ -212,13 +269,19 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === current else { return }
-        hasTeachingSession = false
         updateState()
+        loading = true
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === current, !invalidated else { return }
         updateState()
+        loading = false
+        inspectPage(webView)
+    }
+
+    private func inspectPage(_ webView: WKWebView) {
+        let revision = generation
         guard let url = webView.url, url.scheme?.lowercased() == "https",
               url.host?.lowercased() == "jwmis.ynnu.edu.cn",
               url.port == nil || url.port == 443 else { return }
@@ -226,7 +289,7 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
             webView.callAsyncJavaScript("return Array.from(document.querySelectorAll('a[href]')).some(a => { try { const u = new URL(a.href, location.href); return u.hostname === 'jwmis.ynnu.edu.cn' && u.pathname === '/jsxsd/xskb/xskb_list.do'; } catch (_) { return false; } });", arguments: [:], in: nil, in: .page) { [weak self, weak webView] result in
                 Task { @MainActor in
                     guard let self, let webView, !self.invalidated, webView === self.current,
-                          webView.url == url, case let .success(value) = result else { return }
+                          self.generation == revision, webView.url == url, case let .success(value) = result else { return }
                     self.hasTeachingSession = (value as? Bool) == true
                 }
             }
@@ -236,7 +299,7 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         webView.callAsyncJavaScript("return !!document.querySelector('table#kbtable') && !!document.querySelector('[name=xnxq01id]');", arguments: [:], in: nil, in: .page) { [weak self, weak webView] result in
             Task { @MainActor in
                 guard let self, let webView, !self.invalidated, webView === self.current,
-                      webView.url == url, case let .success(value) = result else { return }
+                      self.generation == revision, webView.url == url, case let .success(value) = result else { return }
                 self.isTimetable = (value as? Bool) == true
                 self.hasTeachingSession = self.isTimetable
             }
@@ -244,15 +307,26 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard webView === current, !invalidated else { return }
-        updateState()
-        if (error as NSError).code != NSURLErrorCancelled {
-            message = "页面无法加载。请检查网络；如果学校门户不支持内嵌浏览器，可返回并使用 Excel 导入。"
-        }
+        reportFailure(webView, error: error, committed: false)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        self.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+        reportFailure(webView, error: error, committed: true)
+    }
+
+    private func reportFailure(_ webView: WKWebView, error: Error, committed: Bool) {
+        guard webView === current, !invalidated,
+              let detail = PortalLoadFailure.describe(error as NSError, fallback: webView.url, committed: committed) else { return }
+        updateState()
+        loading = false
+        message = detail
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === current, !invalidated else { return }
+        updateState()
+        loading = false
+        message = "网页进程已停止，请重新打开统一门户。"
     }
 }
 
@@ -288,7 +362,9 @@ struct AcademicPortalView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if session.loading { ProgressView().frame(maxWidth: .infinity) }
+                if session.loading {
+                    ProgressView(session.current.url?.host ?? "正在连接学校网站").font(.footnote)
+                }
                 AcademicPortalWebView(session: session)
                 if session.isTimetable {
                     Button("读取课表预览") { session.readTimetable() }.padding()
@@ -311,7 +387,9 @@ struct AcademicPortalView: View {
                     Button("课表") { session.openTimetable() }.disabled(!session.hasTeachingSession)
                 }
             }
-            .alert("页面加载失败", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
+            .alert("教务系统", isPresented: Binding(get: { session.message != nil }, set: { if !$0 { session.message = nil } })) {
+                if session.canGoBack { Button("返回上一页") { session.back() } }
+                Button("重新打开统一门户") { session.openPortal() }
                 Button("确定", role: .cancel) { session.message = nil }
             } message: { Text(session.message ?? "") }
             .onChange(of: session.preview != nil) { _, value in showingPreview = value }
