@@ -61,7 +61,9 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
     @Published var message: String?
     @Published private(set) var preview: AcademicTimetablePage?
     private let store: WKWebsiteDataStore
-    private var windows: [WKWebView] = []
+    fileprivate private(set) var windows: [WKWebView] = []
+    private var pageProbe: Task<Void, Never>?
+    @Published private(set) var pageCommitted = false
     private var invalidated = false
     private var generation = 0
     private static let portal = URL(string: "https://portal.ynnu.edu.cn/")!
@@ -218,6 +220,7 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
 
     func close() {
         invalidated = true
+        pageProbe?.cancel()
         for webView in windows {
             webView.stopLoading()
             webView.navigationDelegate = nil
@@ -234,6 +237,7 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         current = windows[windows.count - 1]
         updateState()
         if !current.isLoading { inspectPage(current) }
+        else if current.backForwardList.currentItem?.url == current.url { probePage(current) }
     }
 
     private func detachLastWindow() {
@@ -245,6 +249,8 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
     }
 
     private func updateState() {
+        pageProbe?.cancel()
+        pageCommitted = false
         generation += 1
         hasTeachingSession = false
         canGoBack = current.canGoBack || windows.count > 1
@@ -273,6 +279,29 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
         loading = true
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === current, !invalidated else { return }
+        pageCommitted = true
+        canGoBack = webView.canGoBack || windows.count > 1
+        probePage(webView)
+    }
+
+    // A slow frame can delay didFinish even after the authenticated menu is usable.
+    private func probePage(_ webView: WKWebView) {
+        guard let url = webView.url, url.scheme == "https", url.host == "jwmis.ynnu.edu.cn",
+              url.port == nil || url.port == 443 else { return }
+        let revision = generation
+        pageProbe?.cancel()
+        pageProbe = Task { @MainActor [weak self, weak webView] in
+            for delay in [250, 500, 1000, 2000, 4000, 8000, 15000] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, let webView, !self.invalidated, self.generation == revision,
+                      self.current === webView, webView.url == url, !self.hasTeachingSession else { return }
+                self.inspectPage(webView)
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === current, !invalidated else { return }
         updateState()
@@ -286,11 +315,21 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
               url.host?.lowercased() == "jwmis.ynnu.edu.cn",
               url.port == nil || url.port == 443 else { return }
         if url.path != "/jsxsd/xskb/xskb_list.do" {
-            webView.callAsyncJavaScript("return Array.from(document.querySelectorAll('a[href]')).some(a => { try { const u = new URL(a.href, location.href); return u.hostname === 'jwmis.ynnu.edu.cn' && u.pathname === '/jsxsd/xskb/xskb_list.do'; } catch (_) { return false; } });", arguments: [:], in: nil, in: .page) { [weak self, weak webView] result in
+            let menu = """
+            if (location.origin !== 'https://jwmis.ynnu.edu.cn' || document.querySelector('input[type=password]')) return false;
+            const path = '/jsxsd/xskb/xskb_list.do';
+            const linked = Array.from(document.querySelectorAll('a[href]')).some(a => {
+                try { const u = new URL(a.href, location.href); return u.origin === location.origin && u.pathname === path; }
+                catch (_) { return false; }
+            });
+            const studentMenu = document.querySelector('li[data-sjcode="NEW_XSD_PYGL_WDKB_XQLLKB"][data-url="/xskb/xskb_list.do"]');
+            return linked || !!(studentMenu && document.querySelector('iframe#Frame0'));
+            """
+            webView.callAsyncJavaScript(menu, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
                 Task { @MainActor in
                     guard let self, let webView, !self.invalidated, webView === self.current,
                           self.generation == revision, webView.url == url, case let .success(value) = result else { return }
-                    self.hasTeachingSession = (value as? Bool) == true
+                    if (value as? Bool) == true { self.hasTeachingSession = true }
                 }
             }
             return
@@ -315,8 +354,11 @@ final class AcademicPortalSession: NSObject, ObservableObject, WKNavigationDeleg
     }
 
     private func reportFailure(_ webView: WKWebView, error: Error, committed: Bool) {
-        guard webView === current, !invalidated,
-              let detail = PortalLoadFailure.describe(error as NSError, fallback: webView.url, committed: committed) else { return }
+        guard webView === current, !invalidated else { return }
+        guard let detail = PortalLoadFailure.describe(error as NSError, fallback: webView.url, committed: committed) else {
+            if !webView.isLoading { loading = false }
+            return
+        }
         updateState()
         loading = false
         message = detail
@@ -334,17 +376,17 @@ private struct AcademicPortalWebView: UIViewRepresentable {
     @ObservedObject var session: AcademicPortalSession
     func makeUIView(context: Context) -> UIView { UIView() }
     func updateUIView(_ container: UIView, context: Context) {
-        let webView = session.current
-        guard webView.superview !== container else { return }
-        container.subviews.forEach { $0.removeFromSuperview() }
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: container.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
+        // Keep the opener mounted while the SSO popup uses window.opener.
+        for webView in session.windows {
+            if webView.superview !== container {
+                webView.frame = container.bounds
+                webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                container.addSubview(webView)
+            }
+            webView.isUserInteractionEnabled = webView === session.current
+            webView.accessibilityElementsHidden = webView !== session.current
+        }
+        if session.current.superview === container { container.bringSubviewToFront(session.current) }
     }
 }
 
@@ -362,12 +404,15 @@ struct AcademicPortalView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if session.loading {
-                    ProgressView(session.current.url?.host ?? "正在连接学校网站").font(.footnote)
+                if session.loading && !session.hasTeachingSession {
+                    let stage = session.pageCommitted ? "正在加载网页内容" : "等待服务器响应"
+                    ProgressView(stage + " · " + (session.current.url?.host ?? "统一门户")).font(.footnote)
                 }
                 AcademicPortalWebView(session: session)
                 if session.isTimetable {
                     Button("读取课表预览") { session.readTimetable() }.padding()
+                } else if session.hasTeachingSession {
+                    Button("打开学期课表") { session.openTimetable() }.padding()
                 } else {
                     Text("请先手动登录统一门户并进入教务系统，然后打开学期课表。")
                         .font(.footnote).padding()

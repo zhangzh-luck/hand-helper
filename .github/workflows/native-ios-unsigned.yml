@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       profile_v2:
-        description: 'Build the experimental Telegram Profile V2 release IPA'
+        description: 'Build ProfileV2Release (uncheck for ordinary Release)'
         type: boolean
-        default: false
+        default: true
   push:
     paths:
       - 'native_ios/**'
@@ -24,8 +24,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      IPA_CONFIGURATION: ${{ inputs.profile_v2 && 'ProfileV2Release' || 'Release' }}
-      TEST_CONFIGURATION: ${{ inputs.profile_v2 && 'ProfileV2Release' || 'Debug' }}
+      IPA_CONFIGURATION: ${{ github.event_name == 'workflow_dispatch' && !inputs.profile_v2 && 'Release' || 'ProfileV2Release' }}
+      TEST_CONFIGURATION: ${{ github.event_name == 'workflow_dispatch' && !inputs.profile_v2 && 'Debug' || 'ProfileV2Release' }}
+      XCODEGEN_VERSION: '2.44.1'
+      XCODEGEN_REVISION: '21ac9944b0ab546a07422dbed86f33dd2ebd76f8'
     defaults:
       run:
         shell: bash
@@ -44,12 +46,18 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list devices available
 
+      - name: Cache pinned XcodeGen binary
+        id: xcodegen-cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: native_ios/.tools/bin/xcodegen
+          key: xcodegen-macos-15-${{ runner.arch }}-xcode-26.1.1-${{ env.XCODEGEN_REVISION }}
+
       - name: Install pinned XcodeGen
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
         run: |
           # Source build avoids the intermittent GitHub Release-asset 504 while
           # remaining fixed to XcodeGen 2.44.1's immutable commit.
-          readonly XCODEGEN_VERSION='2.44.1'
-          readonly XCODEGEN_REVISION='21ac9944b0ab546a07422dbed86f33dd2ebd76f8'
           readonly XCODEGEN_SOURCE='https://github.com/yonaskolb/XcodeGen.git'
           rm -rf .tools/XcodeGen
           git init --quiet .tools/XcodeGen
@@ -59,24 +67,16 @@ jobs:
           git -C .tools/XcodeGen checkout --quiet --detach "refs/tags/$XCODEGEN_VERSION"
           test "$(git -C .tools/XcodeGen rev-parse HEAD)" = "$XCODEGEN_REVISION"
           swift build --package-path .tools/XcodeGen --configuration release
-          binary="$PWD/.tools/XcodeGen/.build/release/xcodegen"
-          test -x "$binary"
-          "$binary" --version | grep -F "$XCODEGEN_VERSION"
-          echo "XCODEGEN=$binary" >> "$GITHUB_ENV"
+          mkdir -p .tools/bin
+          install -m 755 .tools/XcodeGen/.build/release/xcodegen .tools/bin/xcodegen
 
       - name: Generate Xcode project
         run: |
-          "$XCODEGEN" generate --spec project.yml
+          .tools/bin/xcodegen --version | grep -F "$XCODEGEN_VERSION"
+          .tools/bin/xcodegen generate --spec project.yml
           xcodebuild -list -project HandHelperNative.xcodeproj
 
-      - name: Build iOS Simulator
-        run: |
-          xcodebuild build -project HandHelperNative.xcodeproj -scheme HandHelperNative \
-            -configuration "$TEST_CONFIGURATION" -sdk iphonesimulator \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
-            -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
-
-      - name: Run XCTest
+      - name: Build simulator and run all XCTest cases
         run: |
           test_flags=()
           if [[ "$TEST_CONFIGURATION" == ProfileV2Release ]]; then
@@ -139,7 +139,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ inputs.profile_v2 && 'HandHelperNative-ProfileV2-unsigned-ipa' || 'HandHelperNative-unsigned-ipa' }}
+          name: ${{ env.IPA_CONFIGURATION == 'ProfileV2Release' && 'HandHelperNative-ProfileV2-unsigned-ipa' || 'HandHelperNative-unsigned-ipa' }}
           path: native_ios/build/HandHelperNative-unsigned.ipa
           if-no-files-found: error
           retention-days: 14

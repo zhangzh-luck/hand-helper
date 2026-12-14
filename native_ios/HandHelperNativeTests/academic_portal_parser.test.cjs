@@ -34,3 +34,16 @@ rule('就业指导', 1, 7, 8, [9,10,12,14,15,16]);
 assert.throws(() => parse(html, 'https://portal.ynnu.edu.cn/'));
 assert.throws(() => parse('<html></html>'));
 console.log('Academic portal parser: 11 rules, 5 courses and 2 notes verified');
+
+const menu = swift.split('let menu = """')[1].split('"""')[0];
+const student = '<li data-sjcode="NEW_XSD_PYGL_WDKB_XQLLKB" data-url="/xskb/xskb_list.do"></li><iframe id="Frame0"></iframe>';
+function recognizesMenu(markup, url = 'https://jwmis.ynnu.edu.cn/jsxsd/') {
+  const dom = new JSDOM(markup, {url, runScripts: 'outside-only'});
+  try { return dom.window.eval('(function(){' + menu + '})()'); }
+  finally { dom.window.close(); }
+}
+assert.equal(recognizesMenu(student), true);
+assert.equal(recognizesMenu(student, 'https://portal.ynnu.edu.cn/'), false);
+assert.equal(recognizesMenu(student + '<input type="password">'), false);
+assert.equal(recognizesMenu('<iframe id="Frame0"></iframe>'), false);
+assert.equal(recognizesMenu('<a href="/jsxsd/xskb/xskb_list.do">课表</a>'), true);
