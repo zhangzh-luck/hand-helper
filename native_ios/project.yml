@@ -20,6 +20,9 @@ targets:
     platform: iOS
     sources:
       - path: HandHelperNative
+      - path: TimetableBridge/TimetableBridge.swift
+      - path: TimetableBridge/Timetable.js
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zhangzh.hangassistant.native.dev
@@ -57,6 +60,37 @@ targets:
       - target: TelegramProfileCoreList
       - target: HandHelperLiveActivityWidget
         embed: true
+      - target: TimetableAction
+        embed: true
+  TimetableAction:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TimetableAction/ActionViewController.swift
+      - path: TimetableBridge/TimetableBridge.swift
+      - path: TimetableBridge/Timetable.js
+        buildPhase: resources
+      - path: SHIGUANG-PARSER-LICENSE.txt
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zhangzh.hangassistant.native.dev.timetable
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_ENTITLEMENTS: TimetableAction/TimetableAction.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: TimetableAction/Info.plist
+      properties:
+        CFBundleDisplayName: 导入航的助手
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.ui-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ActionViewController"
+          NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: Timetable
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
   TelegramProfileCoreList:
     type: library.static
     platform: iOS

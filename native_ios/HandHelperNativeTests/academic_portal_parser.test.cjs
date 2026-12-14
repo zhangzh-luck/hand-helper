@@ -5,7 +5,8 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const root = path.resolve(__dirname, '..');
 const swift = fs.readFileSync(path.join(root, 'HandHelperNative/Settings/DataImport/AcademicPortalView.swift'), 'utf8');
-const source = swift.split('let source = """')[1].split('"""')[0].replace(/\\\\/g, '\\');
+const parser = fs.readFileSync(path.join(root, 'TimetableBridge/Timetable.js'), 'utf8');
+const source = parser + '\nreturn readAcademicPage(document);';
 const html = fs.readFileSync(path.join(__dirname, 'Fixtures/ynnu-timetable-sanitized.html'), 'utf8');
 function parse(document, url = 'https://jwmis.ynnu.edu.cn/jsxsd/xskb/xskb_list.do') {
   const dom = new JSDOM(document, { url, runScripts: 'outside-only' });
@@ -47,3 +48,33 @@ assert.equal(recognizesMenu(student, 'https://portal.ynnu.edu.cn/'), false);
 assert.equal(recognizesMenu(student + '<input type="password">'), false);
 assert.equal(recognizesMenu('<iframe id="Frame0"></iframe>'), false);
 assert.equal(recognizesMenu('<a href="/jsxsd/xskb/xskb_list.do">课表</a>'), true);
+
+function share(markup, url, prepare = () => {}) {
+  const dom = new JSDOM(markup, {url, runScripts: 'outside-only'});
+  try {
+    prepare(dom.window.document);
+    dom.window.eval(parser);
+    const results = [];
+    dom.window.ExtensionPreprocessingJS.run({completionFunction: value => results.push(value)});
+    assert.equal(results.length, 1);
+    return results[0];
+  } finally { dom.window.close(); }
+}
+const official = 'https://jwmis.ynnu.edu.cn/jsxsd/xskb/xskb_list.do';
+const shell = 'https://jwmis.ynnu.edu.cn/jsxsd/';
+const frame = '<iframe src="' + official + '"></iframe>';
+const populate = doc => {
+  const child = doc.querySelector('iframe').contentDocument;
+  child.open();
+  child.write(html);
+  child.close();
+};
+assert.deepEqual(JSON.parse(share(html, official + '?ticket=secret').timetable), result);
+assert.deepEqual(JSON.parse(share(frame, shell, populate).timetable), result);
+assert.equal(share(frame, 'https://portal.ynnu.edu.cn/', populate).status, 'missing');
+assert.equal(share(frame.replace('<iframe', '<iframe hidden'), shell, populate).status, 'missing');
+assert.equal(share(html, official.replace('https:', 'http:')).status, 'missing');
+assert.equal(share(html, official.replace('edu.cn', 'edu.cn.example.org')).status, 'missing');
+assert.equal(share('<input type=password>', official).status, 'invalid');
+assert.equal(share(html.replace('value=""', 'value="2"'), official).status, 'week');
+console.log('Safari action: top page, iframe, origin, hidden frame, expired login and week guards passed');

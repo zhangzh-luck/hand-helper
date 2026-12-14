@@ -87,6 +87,13 @@ struct TimetableImportView: View {
     @State private var readingPickedFile = false
     @State private var confirmingReplacement = false
     @State private var showingAcademicPortal = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @AppStorage("timetable.safari.request") private var requestID = ""
+    @AppStorage("timetable.safari.owner") private var requestOwner = ""
+    @State private var sharedDraft: TimetableBridge?
+    @State private var safariError: String?
+    private static let portal = URL(string: "https://portal.ynnu.edu.cn/")!
 
     init(state: AppState) {
         self.state = state
@@ -97,8 +104,21 @@ struct TimetableImportView: View {
     var body: some View {
         List {
             Section {
+                Button(action: startSafariImport) {
+                    Label("通过 Safari 导入课表（推荐）", systemImage: "safari")
+                }
+                .disabled(!state.canAccessPrivateData || state.visibleTimetableImport != nil || model.isReading)
+                if !requestID.isEmpty {
+                    Button("检查 Safari 共享的课表") { receiveDraft(manual: true) }
+                    Button("取消 Safari 导入", role: .cancel) { clearDraft() }
+                }
+                if let safariError { Text(safariError).foregroundStyle(.secondary) }
+            } footer: {
+                Text("在 Safari 登录统一门户，进入教务系统，打开学期理论课表并选择全部周次。在分享菜单中选择「导入航的助手」，保存后切回这里预览。请在 30 分钟内完成。若默认浏览器不是 Safari，请手动在 Safari 打开 portal.ynnu.edu.cn。")
+            }
+            Section {
                 Button { showingAcademicPortal = true } label: {
-                    Label("从教务系统导入（推荐）", systemImage: "globe")
+                    Label("使用内嵌浏览器导入", systemImage: "globe")
                 }
                 .disabled(!state.canAccessPrivateData || state.visibleTimetableImport != nil)
             } footer: {
@@ -139,6 +159,15 @@ struct TimetableImportView: View {
         }
         .navigationTitle("导入课表")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { receiveDraft() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { receiveDraft() }
+        }
+        .sheet(item: $sharedDraft, onDismiss: { clearDraft() }) { draft in
+            if let page = draft.page {
+                AcademicTimetablePreview(state: state, preview: page) { sharedDraft = nil }
+            }
+        }
         .sheet(isPresented: $showingAcademicPortal) {
             AcademicPortalView(state: state)
         }
@@ -162,6 +191,9 @@ struct TimetableImportView: View {
             print("[TimetableImport] authentication changed; dismissing file picker")
 #endif
             model.authenticationDidChange()
+            sharedDraft = nil
+            showingAcademicPortal = false
+            clearDraft()
             confirmingReplacement = false
             pickerRevision = nil
             pickerOwner = nil
@@ -183,6 +215,44 @@ struct TimetableImportView: View {
             if !showingImporter && !readingPickedFile { model.cancelFileSelection() }
             confirmingReplacement = false
         }
+    }
+
+    private func startSafariImport() {
+        do {
+            let owner = try state.requireCurrentAccount(revision: state.authenticationRevision)
+            let id = try TimetableBridge.begin()
+            requestOwner = owner
+            requestID = id.uuidString
+            safariError = nil
+            openURL(Self.portal)
+        } catch { safariError = error.localizedDescription }
+    }
+
+    private func receiveDraft(manual: Bool = false) {
+        guard !requestID.isEmpty, sharedDraft == nil, !showingAcademicPortal, !showingImporter,
+              state.visibleTimetableImport == nil, state.canAccessPrivateData else { return }
+        guard (try? state.requireCurrentAccount(revision: state.authenticationRevision)) == requestOwner
+        else { clearDraft(); return }
+        do {
+            let draft = try TimetableBridge.read()
+            guard draft.id.uuidString == requestID else { clearDraft(); return }
+            if draft.page != nil {
+                safariError = nil
+                sharedDraft = draft
+            } else if manual {
+                safariError = "尚未收到课表，请在 Safari 分享菜单中选择「导入航的助手」并保存。"
+            }
+        } catch {
+            clearDraft()
+            safariError = error.localizedDescription
+        }
+    }
+
+    private func clearDraft() {
+        if let id = UUID(uuidString: requestID) { TimetableBridge.discard(id) }
+        requestID = ""
+        requestOwner = ""
+        safariError = nil
     }
 
     private func handlePickerOutcome(_ outcome: TimetableDocumentPickerOutcome) {
