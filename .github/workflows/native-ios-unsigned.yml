@@ -89,8 +89,9 @@ jobs:
             -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO
             "${test_flags[@]}"
           )
-          xcodebuild build-for-testing "${simulator_args[@]}"
-          xcodebuild test-without-building "${simulator_args[@]}"
+          # Prepare the host with identical flags so XCTest can reuse its products.
+          xcodebuild build "${simulator_args[@]}"
+          xcodebuild test "${simulator_args[@]}"
 
       - name: Build iOS Device Release
         run: |
