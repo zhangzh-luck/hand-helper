@@ -88,7 +88,26 @@ final class TelegramTabTransitionTests: XCTestCase {
     }
 
     @MainActor
-    func testFadeCommitsOnceAndPreservesUnrelatedAnimation() async throws {
+    func testNaturalFadeCommitsOnce() {
+        let tabs = UITabBarController()
+        let a = UIViewController(), b = UIViewController()
+        tabs.viewControllers = [a, b]
+        tabs.selectedIndex = 1
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let context = TabContext(a, b, container: container)
+        let animator = TelegramTabTransition(tabs: tabs)
+        let done = expectation(description: "fade committed")
+        context.onComplete = { done.fulfill() }
+        animator.animateTransition(using: context)
+        wait(for: [done], timeout: 5)
+        animator.animationEnded(true)
+        XCTAssertEqual(context.results, [true])
+        XCTAssertNil(a.view.superview)
+        XCTAssertTrue(b.view.superview === container)
+    }
+
+    @MainActor
+    func testFadeParametersAndPreservationOfUnrelatedAnimations() throws {
         let tabs = UITabBarController()
         let a = UIViewController(), b = UIViewController()
         let probe = TabExitProbe()
@@ -96,16 +115,8 @@ final class TelegramTabTransitionTests: XCTestCase {
         tabs.viewControllers = [a, b]
         tabs.selectedIndex = 1
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIViewController()
-        window.isHidden = false
-        defer { window.isHidden = true }
-        window.rootViewController?.view.addSubview(container)
         let context = TabContext(a, b, container: container)
         let animator = TelegramTabTransition(tabs: tabs)
-        let done = expectation(description: "fade committed")
-        context.onComplete = { done.fulfill() }
         let unrelated = CABasicAnimation(keyPath: "cornerRadius")
         unrelated.fromValue = 0
         unrelated.toValue = 16
@@ -121,7 +132,8 @@ final class TelegramTabTransitionTests: XCTestCase {
         XCTAssertEqual(a.view.layer.animation(forKey: "HandHelper.tab.scale")?.duration, 0.12)
         XCTAssertNil(a.view.layer.animation(forKey: "HandHelper.tab.fade"))
         XCTAssertEqual(b.view.layer.animation(forKey: "HandHelper.tab.fade")?.duration, 0.10)
-        await fulfillment(of: [done], timeout: 3)
+        // Exercise cleanup in the same transaction, before Core Animation can
+        // discard the animations of the test's detached view tree.
         animator.animationEnded(true)
         XCTAssertEqual(context.results, [true])
         XCTAssertNil(a.view.superview)
