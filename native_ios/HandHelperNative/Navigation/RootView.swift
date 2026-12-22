@@ -371,6 +371,7 @@ private struct NativeTabContainer: UIViewControllerRepresentable {
 }
 
 final class NativeTabController: UITabBarController, UITabBarControllerDelegate, SettingsPageNavigationBarProviding {
+    private var tabTransition: TelegramTabTransition?
     private weak var appState: AppState?
     private var keyboardCoversBottom = false
     // A centered course editor owns keyboard avoidance inside its own card. Letting
@@ -511,6 +512,7 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate,
             overrideUserInterfaceStyle = style
         }
         if selectedIndex != state.selectedTab.rawValue {
+            tabTransition?.finishBeforeNextSelection()
             selectedIndex = state.selectedTab.rawValue
             updateTabVisibility()
         }
@@ -556,7 +558,34 @@ final class NativeTabController: UITabBarController, UITabBarControllerDelegate,
 
     func tabBarController(_ tabBarController: UITabBarController,
                           shouldSelect viewController: UIViewController) -> Bool {
+        if viewController !== selectedViewController {
+            tabTransition?.finishBeforeNextSelection()
+        }
         return true
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController,
+                          animationControllerForTransitionFrom fromVC: UIViewController,
+                          to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        guard tabBarController === self, fromVC !== toVC else { return nil }
+        tabTransition?.finishBeforeNextSelection()
+        tabTransition = nil
+        guard viewIfLoaded?.window != nil, !detailPresented, !navigationDestinationPresented,
+              !settingsProfileEditing,
+              TelegramTabTransition.canAnimate(from: fromVC, to: toVC, roots: viewControllers ?? [],
+                                                width: traitCollection.horizontalSizeClass,
+                                                reduceMotion: UIAccessibility.isReduceMotionEnabled) else { return nil }
+        let animator = TelegramTabTransition(tabs: self)
+        animator.onCancellation = { [weak self, weak animator] destination in
+            guard let self, self.tabTransition === animator,
+                  let roots = self.viewControllers,
+                  let target = roots.firstIndex(where: { $0 === destination }),
+                  self.appState?.selectedTab.rawValue == target,
+                  self.selectedIndex != target, let actual = AppTab(rawValue: self.selectedIndex) else { return }
+            self.selectedTabDidChange?(actual)
+        }
+        tabTransition = animator
+        return animator
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
