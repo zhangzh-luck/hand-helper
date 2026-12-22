@@ -3,6 +3,19 @@ import XCTest
 @testable import HandHelperNative
 
 @MainActor
+private final class TabExitProbe: UIView {
+    var businessAnimationAtExit: CAAnimation?
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        // UIKit can discard animations as soon as a view leaves its window.
+        if newSuperview == nil {
+            businessAnimationAtExit = layer.animation(forKey: "business")
+        }
+        super.willMove(toSuperview: newSuperview)
+    }
+}
+
+@MainActor
 private final class TabContext: NSObject, UIViewControllerContextTransitioning {
     let containerView: UIView
     let from: UIViewController
@@ -78,18 +91,29 @@ final class TelegramTabTransitionTests: XCTestCase {
     func testFadeCommitsOnceAndPreservesUnrelatedAnimation() async throws {
         let tabs = UITabBarController()
         let a = UIViewController(), b = UIViewController()
+        let probe = TabExitProbe()
+        a.view = probe
         tabs.viewControllers = [a, b]
         tabs.selectedIndex = 1
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.rootViewController?.view.addSubview(container)
         let context = TabContext(a, b, container: container)
         let animator = TelegramTabTransition(tabs: tabs)
         let done = expectation(description: "fade committed")
         context.onComplete = { done.fulfill() }
         let unrelated = CABasicAnimation(keyPath: "cornerRadius")
+        unrelated.fromValue = 0
+        unrelated.toValue = 16
         unrelated.duration = 10
         a.view.layer.add(unrelated, forKey: "business")
         b.view.layer.allowsGroupOpacity = false
         animator.animateTransition(using: context)
+        b.view.layer.add(unrelated, forKey: "business")
         let scale = try XCTUnwrap(b.view.layer.animation(forKey: "HandHelper.tab.scale") as? CABasicAnimation)
         XCTAssertEqual(try XCTUnwrap(scale.fromValue as? NSNumber).doubleValue, 849.0 / 852.0, accuracy: 0.000001)
         XCTAssertEqual(scale.duration, 0.15)
@@ -103,7 +127,8 @@ final class TelegramTabTransitionTests: XCTestCase {
         XCTAssertNil(a.view.superview)
         XCTAssertTrue(b.view.superview === container)
         XCTAssertFalse(b.view.layer.allowsGroupOpacity)
-        XCTAssertNotNil(a.view.layer.animation(forKey: "business"))
+        XCTAssertNotNil(probe.businessAnimationAtExit)
+        XCTAssertNotNil(b.view.layer.animation(forKey: "business"))
         XCTAssertEqual(b.view.alpha, 1)
         XCTAssertEqual(b.view.transform, .identity)
     }
