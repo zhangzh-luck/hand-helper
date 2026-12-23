@@ -56,7 +56,7 @@ final class PlaygroundController: UIViewController {
         course.titleLabel?.numberOfLines = 0
         course.accessibilityLabel = "打开机器学习课程详情"
         course.addTarget(self, action: #selector(presentCourse), for: .touchUpInside)
-        stack.addArrangedSubview(label("点按课程展开，点右上角关闭。开启慢放后，可在展开或收回途中点「取消转场」，回到操作前的页面。", .subheadline, .secondaryLabel))
+        stack.addArrangedSubview(label("点课程展开，点右上角或下拉关闭。动画中点卡片可反向，按住上下拖动可接管。开启慢放可观察交接。", .subheadline, .secondaryLabel))
         cancel.configuration?.title = "取消转场"
         cancel.configuration?.cornerStyle = .capsule
         cancel.isHidden = true

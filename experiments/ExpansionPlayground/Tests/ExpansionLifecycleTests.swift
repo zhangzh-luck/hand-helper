@@ -50,6 +50,89 @@ private final class Fixture {
 
 final class ExpansionLifecycleTests: XCTestCase {
     @MainActor
+    func testRepeatedRedirectKeepsSpringState() throws {
+        for full in [false, true] {
+            var time = CACurrentMediaTime()
+            let f = Fixture(reduced: false, now: { time })
+            XCTAssertTrue(f.present(full: full))
+            for i in 0..<10 {
+                let old = try XCTUnwrap(f.engine.current)
+                time += 0.05
+                if i.isMultiple(of: 2) { f.engine.close() } else { f.engine.reopen() }
+                let new = try XCTUnwrap(f.engine.current)
+                XCTAssertEqual(new.target, 1 - old.target)
+                XCTAssertEqual(new.from, old.value(at: 0.05), accuracy: 0.0001)
+                XCTAssertEqual(new.initialVelocity, old.velocity(at: 0.05), accuracy: 0.0001)
+            }
+            f.engine.reset()
+            f.checkRestored()
+        }
+    }
+
+    @MainActor
+    func testTouchShieldCatchDragAndReopen() throws {
+        for full in [false, true] {
+            var time = CACurrentMediaTime()
+            let f = Fixture(reduced: false, now: { time })
+            XCTAssertTrue(f.present(full: full))
+            let point = CGPoint(x: 75, y: 190)
+            XCTAssertTrue(f.container.hitTest(point, with: nil) is ExpansionInput)
+            let curve = try XCTUnwrap(f.engine.current)
+            time += 0.12
+            XCTAssertTrue(f.engine.beginDrag(at: point))
+            XCTAssertFalse(f.engine.beginDrag(at: point))
+            XCTAssertNil(f.engine.current)
+            let p = f.engine.progress
+            XCTAssertEqual(p, curve.value(at: 0.12), accuracy: 0.0001)
+            let card = try XCTUnwrap(f.destination.superview?.superview)
+            XCTAssertNil(card.layer.animationKeys()?.first { $0.hasPrefix("playground.expansion.") })
+            f.engine.drag(by: 39)
+            XCTAssertEqual(f.engine.progress, p - 0.1, accuracy: 0.0001)
+            f.engine.endDrag(velocity: 780)
+            let closing = try XCTUnwrap(f.engine.current)
+            XCTAssertEqual(closing.initialVelocity, -2, accuracy: 0.0001)
+            XCTAssertEqual(closing.from, f.engine.progress)
+            XCTAssertEqual(closing.target, 0)
+            time += 0.08
+            XCTAssertFalse(f.engine.beginDrag(at: CGPoint(x: 6, y: 10)))
+            XCTAssertTrue(f.engine.beginDrag(at: point))
+            f.engine.endDrag(velocity: 0, tap: true)
+            let opened = try XCTUnwrap(f.engine.current)
+            XCTAssertEqual(opened.target, 1)
+            XCTAssertEqual(opened.initialVelocity, closing.velocity(at: 0.08), accuracy: 0.0001)
+            f.engine.reset()
+            f.checkRestored()
+        }
+    }
+
+    @MainActor
+    func testCancelledDragIgnoresInterruptedCompletion() {
+        var time = CACurrentMediaTime()
+        let f = Fixture(reduced: false, now: { time })
+        XCTAssertTrue(f.present())
+        time += 0.1
+        let point = CGPoint(x: 75, y: 190)
+        XCTAssertTrue(f.engine.beginDrag(at: point))
+        f.engine.drag(by: 50)
+        let held = expectation(description: "held past old completion")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { held.fulfill() }
+        wait(for: [held], timeout: 3)
+        XCTAssertEqual(f.engine.phase, .dragging)
+        let open = expectation(description: "restore detail")
+        f.engine.didChange = { if $0 == .open { open.fulfill() } }
+        time = CACurrentMediaTime()
+        f.engine.endDrag(velocity: 800, cancelled: true)
+        wait(for: [open], timeout: 5)
+        XCTAssertFalse(f.container.hitTest(point, with: nil) is ExpansionInput)
+        XCTAssertTrue(f.engine.beginDrag(at: point))
+        f.engine.drag(by: 160)
+        f.engine.endDrag(velocity: 0)
+        XCTAssertEqual(f.engine.phase, .closing)
+        f.engine.reset()
+        f.checkRestored()
+    }
+
+    @MainActor
     func testRepeatedOpenCloseAndRealTargetCoordinates() {
         let f = Fixture(reduced: true)
         for i in 0..<20 {

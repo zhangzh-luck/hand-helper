@@ -7,10 +7,7 @@ import UIKit
 final class ExpansionRenderer {
     let stage = UIView()
     let scrim = UIControl()
-    var allowsDetailInteraction: Bool {
-        get { flyer.isUserInteractionEnabled }
-        set { flyer.isUserInteractionEnabled = newValue }
-    }
+    let input = ExpansionInput()
     private let card = UIView()
     private let background = UIView()
     private let flyer = UIView()
@@ -66,13 +63,46 @@ final class ExpansionRenderer {
         flyer.bounds = CGRect(origin: .zero, size: target.size)
         flyer.addSubview(destination)
         destination.frame = flyer.bounds
+        input.frame = stage.bounds
+        stage.addSubview(input)
         container.addSubview(stage)
         destination.setNeedsLayout()
         destination.layoutIfNeeded()
     }
 
+    // The trailing edge is linear in progress, even when the other three lead.
+    func visibleProgress(fallback: CGFloat) -> CGFloat {
+        let travel = geometry.destination.maxY - geometry.origin.maxY
+        guard stage.window != nil, abs(travel) > 1,
+              let visible = card.layer.presentation(), !visible.bounds.isEmpty else { return fallback }
+        return min(1, max(0, (visible.frame.maxY - geometry.origin.maxY) / travel))
+    }
+
+    func canReopen(at point: CGPoint) -> Bool {
+        let visible = card.layer.presentation() ?? card.layer
+        return geometry.origin.contains(point) ||
+            UIBezierPath(roundedRect: visible.frame, cornerRadius: visible.cornerRadius).contains(point)
+    }
+
+    // Capture before removing any owner keys. Reuse the exact interpolated CA
+    // values on the first frame, including transform and both opacity windows.
+    private var frozen: [ObjectIdentifier: [String: Any]] = [:]
+
+    func capture() {
+        guard stage.window != nil, let cardPose = card.layer.presentation(), !cardPose.bounds.isEmpty else { return }
+        for (layer, key, _) in keys {
+            guard let visible = layer.presentation() else { continue }
+            let property = String(key.dropFirst("playground.expansion.".count))
+            frozen[ObjectIdentifier(layer), default: [:]][property] = visible.value(forKeyPath: property)
+        }
+    }
+
     private func apply(_ layer: CALayer, _ property: String, _ values: [Any],
                        _ timing: NavigationKeyframeTiming?, _ owner: Int) {
+        var values = values
+        if let first = frozen[ObjectIdentifier(layer)]?[property], !values.isEmpty {
+            values[0] = first
+        }
         guard let last = values.last else { return }
         layer.setValue(last, forKeyPath: property)
         guard let timing else { return }
@@ -83,7 +113,10 @@ final class ExpansionRenderer {
         keys.append((layer, key, owner))
     }
 
-    func render(_ frames: [ExpansionFrame], timing: NavigationKeyframeTiming?, owner: Int) {
+    func render(_ frames: [ExpansionFrame], timing: NavigationKeyframeTiming?, owner: Int,
+                interactive: Bool = false) {
+        if timing == nil && !interactive { frozen.removeAll() }
+        defer { frozen.removeAll() }
         removeKeyframes()
         let from = geometry.origin
         let to = geometry.destination
@@ -128,6 +161,7 @@ final class ExpansionRenderer {
     }
 
     func restore() {
+        input.detach()
         removeKeyframes()
         if source.superview === originContent {
             source.removeFromSuperview()
