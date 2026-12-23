@@ -1,0 +1,117 @@
+name: Expansion Playground (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'experiments/ExpansionPlayground/**'
+      - '.github/workflows/expansion-playground.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  playground:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      XCODEGEN_VERSION: '2.44.1'
+      XCODEGEN_REVISION: '21ac9944b0ab546a07422dbed86f33dd2ebd76f8'
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/ExpansionPlayground
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Select and inspect Xcode
+        run: |
+          test -d /Applications/Xcode_26.1.1.app/Contents/Developer
+          sudo xcode-select -s /Applications/Xcode_26.1.1.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list devices available
+
+      - name: Cache pinned XcodeGen and settings
+        id: xcodegen-cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            experiments/ExpansionPlayground/.tools/bin/xcodegen
+            experiments/ExpansionPlayground/.tools/share/xcodegen/SettingPresets
+          key: expansion-xcodegen-macos-15-${{ runner.arch }}-xcode-26.1.1-${{ env.XCODEGEN_REVISION }}
+
+      - name: Install pinned XcodeGen
+        if: steps.xcodegen-cache.outputs.cache-hit != 'true'
+        run: |
+          # Source build avoids the intermittent GitHub Release-asset 504 while
+          # remaining fixed to XcodeGen 2.44.1's immutable commit.
+          readonly XCODEGEN_SOURCE='https://github.com/yonaskolb/XcodeGen.git'
+          git init --quiet .tools/XcodeGen
+          git -C .tools/XcodeGen remote add origin "$XCODEGEN_SOURCE"
+          git -C .tools/XcodeGen fetch --quiet --depth 1 origin \
+            "refs/tags/$XCODEGEN_VERSION:refs/tags/$XCODEGEN_VERSION"
+          git -C .tools/XcodeGen checkout --quiet --detach "refs/tags/$XCODEGEN_VERSION"
+          test "$(git -C .tools/XcodeGen rev-parse HEAD)" = "$XCODEGEN_REVISION"
+          swift build --package-path .tools/XcodeGen --configuration release
+          mkdir -p .tools/bin .tools/share/xcodegen
+          cp -R .tools/XcodeGen/SettingPresets .tools/share/xcodegen/SettingPresets
+          install -m 755 .tools/XcodeGen/.build/release/xcodegen .tools/bin/xcodegen
+
+      - name: Generate Xcode project
+        run: |
+          test -s .tools/share/xcodegen/SettingPresets/base.yml
+          .tools/bin/xcodegen --version | grep -F "$XCODEGEN_VERSION"
+          .tools/bin/xcodegen generate --spec project.yml
+          xcodebuild -list -project ExpansionPlayground.xcodeproj
+
+      - name: Run all Playground XCTest cases
+        run: |
+          mkdir -p build
+          xcodebuild test -project ExpansionPlayground.xcodeproj -scheme ExpansionPlayground \
+            -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.1' \
+            -parallel-testing-enabled NO -derivedDataPath build/Simulator \
+            -resultBundlePath build/Tests.xcresult CODE_SIGNING_ALLOWED=NO
+          xcrun xcresulttool get test-results summary --path build/Tests.xcresult > build/summary.json
+          python3 - <<'PY'
+          import json
+          with open('build/summary.json') as f:
+              summary = json.load(f)
+          print('Playground XCTest:', {k: summary[k] for k in ('passedTests', 'failedTests', 'skippedTests')})
+          assert summary['passedTests'] >= 13 and summary['failedTests'] == summary['skippedTests'] == 0
+          PY
+
+      - name: Build unsigned device Release
+        run: |
+          xcodebuild build -project ExpansionPlayground.xcodeproj -scheme ExpansionPlayground \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath build/Device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Package and verify standalone Playground IPA
+        run: |
+          cd build
+          app=ExpansionPlayground.app
+          mkdir -p ipa/Payload
+          ditto "Device/Build/Products/Release-iphoneos/$app" "ipa/Payload/$app"
+          (cd ipa && ditto -c -k --keepParent Payload ../ExpansionPlayground-unsigned.ipa)
+          unzip -tqq ExpansionPlayground-unsigned.ipa
+          ditto -x -k ExpansionPlayground-unsigned.ipa verified
+          extracted="verified/Payload/$app"
+          test -x "$extracted/ExpansionPlayground"
+          xcrun lipo "$extracted/ExpansionPlayground" -verify_arch arm64
+          test "$(plutil -extract CFBundleIdentifier raw "$extracted/Info.plist")" = com.zhangzh.hangassistant.expansionlab
+          test "$(plutil -extract CFBundleExecutable raw "$extracted/Info.plist")" = ExpansionPlayground
+          test "$(find verified/Payload -name '*.app' | wc -l)" -eq 1
+          test ! -d "$extracted/PlugIns"
+          shasum -a 256 ExpansionPlayground-unsigned.ipa
+
+      - name: Upload standalone Playground IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ExpansionPlayground-unsigned-ipa
+          path: experiments/ExpansionPlayground/build/ExpansionPlayground-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
